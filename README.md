@@ -1,0 +1,124 @@
+# SOSolutions
+
+SOSolutions is an iOS app that helps deaf and hard-of-hearing users communicate with emergency dispatchers through a text interface. It transcribes the other person's speech in real time and speaks the user's typed replies into the same phone call.
+
+The person receiving the call uses a regular phone. SOSolutions handles the conversion between speech and text, with additional tools for simplifying instructions and describing the user's surroundings.
+
+## Features
+
+- **Live call transcription:** Follow the conversation through live text updates and chat bubbles.
+- **Typed replies spoken aloud:** Type a message and have it read to the person on the other end of the call. Replies are queued so playback does not overlap.
+- **Tap to simplify:** Tap an incoming message to rewrite it in simpler language using an on-device language model. Tap again to return to the original wording.
+- **Photo-assisted communication:** Take a photo to generate three suggested descriptions. Choose a suggestion to place it in the message field, edit it, and send it. These descriptions are labeled as AI-generated.
+- **Location and callback information:** The call introduction can include the caller's location. A saved callback number can be included in the closing message.
+- **Medical profile:** Save addresses, medications, allergies, illnesses, and basic personal information locally on the device.
+- **Number selection:** Call a configured number, enter a custom number, or choose someone from Contacts.
+
+## How it works
+
+1. The user selects a number and confirms the call.
+2. The app connects to the server and joins a Twilio conference. The server dials the recipient into the same conference.
+3. The recipient's speech is streamed to Deepgram. Transcripts are sent back to the app over a WebSocket.
+4. The user types a reply. ElevenLabs generates speech, which the server plays to the recipient without interrupting the transcription stream.
+5. During the conversation, the user can simplify incoming messages or use a photo to help compose a reply.
+6. When the user ends the call, the server plays a closing message before disconnecting.
+
+```mermaid
+flowchart LR
+    App[SwiftUI iOS app] <-->|Call connection| Twilio[Twilio conference]
+    Twilio <-->|Phone call| Recipient[Call recipient]
+    App <-->|Requests and live updates| Server[Node.js server]
+    Twilio -->|Recipient audio| Server
+    Server <-->|Speech to text| Deepgram[Deepgram]
+    Server <-->|Text to speech| ElevenLabs[ElevenLabs]
+    Server -->|Spoken replies| Twilio
+    App -->|Photo| Server
+    Server <-->|Image descriptions| Fireworks[Fireworks AI]
+    App <-->|On-device text simplification| MLX[MLX / Qwen]
+```
+
+The backend lives in [SOSolutions-Server](https://github.com/Mister-Coolman/SOSolutions-Server). Its README documents the call lifecycle, playback queue, API routes, and deployment setup.
+
+## Tech stack
+
+| Component | Technology |
+| --- | --- |
+| iOS interface | Swift and SwiftUI |
+| Voice calling | Twilio Voice iOS SDK |
+| Text simplification | MLX Swift with Qwen 2.5 1.5B |
+| Photo descriptions | Qwen 3.6 Plus through Fireworks AI |
+| Location | Core Location |
+| Contact selection | ContactsUI |
+| Medical profile storage | Local JSON file |
+| Backend | Node.js, Express, and WebSockets |
+| Transcription | Deepgram |
+| Speech synthesis | ElevenLabs |
+| Backend hosting | Railway |
+
+## Getting started
+
+### Requirements
+
+- Xcode with the iOS 26.2 SDK or later. The project's current deployment target is iOS 26.2.
+- An iPhone running a compatible iOS version for camera and calling use.
+- An Apple development team configured for device signing.
+- A running [SOSolutions server](https://github.com/Mister-Coolman/SOSolutions-Server), with its required service credentials configured.
+- Internet access for calling, transcription, photo descriptions, and the initial language-model download.
+
+### Set up the app
+
+1. Clone the repository and open the Xcode project:
+
+   ```sh
+   git clone https://github.com/Mister-Coolman/SOSolutions.git
+   cd SOSolutions
+   open SOSolutions.xcodeproj
+   ```
+
+2. Allow Xcode to resolve the Swift Package Manager dependencies.
+
+3. The project references two local configuration files: `SOSolutions/Configs/Debug.xcconfig` and `SOSolutions/Configs/Config.xcconfig`. Create them if they are missing. To provide preset call destinations, add a comma-separated list of phone numbers in E.164 format:
+
+   ```xcconfig
+   PHONE_NUMBERS = +15555550100,+15555550101
+   ```
+
+   Replace the example numbers with your own call destinations. Users can also enter a number or select a contact in the app.
+
+4. If running your own backend, update both server URLs:
+
+   - `serverBase` in `SOSolutions/Chat/VoIPView.swift`
+   - The `/fireworks/chat` URL in `SOSolutions/Camera Testing/FireworksService.swift`
+
+   Both currently point to the Railway deployment. The active calling code constructs its endpoints from `serverBase`.
+
+5. Select your development team and bundle identifier under **Signing & Capabilities**, choose your device, and build and run.
+
+6. Grant the permissions needed for the features you use, including microphone, camera, and location access. The on-device model downloads when first loaded; the app displays its download status.
+
+## Project structure
+
+```text
+SOSolutions/
+├── SOSolutionsApp.swift           App entry point
+├── Root/rootView.swift           Switches between the home and call screens
+├── AppView/
+│   ├── mainView.swift            Number selection and call confirmation
+│   ├── MedicalHistoryView.swift  Medical profile editing and local storage
+│   └── ContactPickerView.swift   System contact picker
+├── Chat/
+│   ├── ChatViewTest.swift        Active call and messaging interface
+│   ├── VoIPView.swift            Twilio connection and server communication
+│   └── LocationManager.swift     Location lookup and address conversion
+├── Camera Testing/
+│   ├── CameraPicker.swift        Camera interface
+│   └── FireworksService.swift    Photo description requests
+├── LLMEvaluator.swift            On-device text simplification
+└── SecretsHelper.swift           Number formatting and configuration helpers
+```
+
+Despite its filename, `ChatViewTest.swift` is the call screen used by the app's current entry point.
+
+## Data flow
+
+Medical profiles are saved locally as `medicalProfile.json`. Text simplification runs on the device after the model has downloaded. Calling and speech conversion use the backend and its voice services; photos submitted for descriptions are sent through the backend to Fireworks AI. The saved medical profile's callback number is used by the call flow, while the rest of the profile is stored for the user.
