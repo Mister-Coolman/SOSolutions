@@ -338,8 +338,14 @@ struct ChatViewTest: View {
         }
     }
 
+    // Replies only reach the dispatcher once they've answered, and anything sent
+    // during the goodbye would be cut off when the call ends.
+    private var canDeliver: Bool {
+        voiceManager.isConnected && voiceManager.dispatcherConnected && !isEndingCall
+    }
+
     private var canSend: Bool {
-        voiceManager.isConnected && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        canDeliver && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var statusText: String {
@@ -555,7 +561,8 @@ struct ChatViewTest: View {
 
     // Sends a typed reply to the dispatcher and marks it if the server rejects it.
     private func deliver(messageID: UUID) {
-        guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        guard canDeliver,
+              let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
         messages[index].sendFailed = false
         voiceManager.speak(messages[index].text) { ok in
             guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return }

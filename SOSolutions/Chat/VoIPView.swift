@@ -13,6 +13,8 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     /// True once this call is over, whoever ended it. The chat screen waits
     /// for this before closing so the call is never left running behind it.
     @Published private(set) var callEnded: Bool = false
+    /// True once the dispatcher has answered; replies can't be heard before that.
+    @Published private(set) var dispatcherConnected: Bool = false
 
     // MARK: - ChatView compatibility callbacks
     // ChatView expects: (text, isFinal)
@@ -137,6 +139,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         reconnectAttempt = 0
         isEnding = false
         callEnded = false
+        dispatcherConnected = false
 
         connectWebSocket(sessionId: sessionId)
 
@@ -162,6 +165,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         pendingPhoneNumber = nil
         isConnected = false
         isMuted = false
+        dispatcherConnected = false
         disconnectWebSocket()
         updateStatus(status, color: .gray)
         callEnded = true
@@ -221,6 +225,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     func speak(_ text: String, completion: ((Bool) -> Void)? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
+              !isEnding,
               let sessionId = currentSessionId,
               let url = URL(string: speakEndpoint) else {
             DispatchQueue.main.async { completion?(false) }
@@ -394,6 +399,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 case "ringing":
                     self.updateStatus("Remote party ringing…", color: .orange)
                 case "in-progress":
+                    self.dispatcherConnected = true
                     self.updateStatus("Call connected", color: .green)
                 case "completed":
                     self.hangUp(status: self.isEnding ? "Call ended" : "Dispatcher hung up")
@@ -416,6 +422,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 guard !self.callEnded else { return }
                 if event == "conference-start" {
                     self.updateStatus("Conference active", color: .green)
+                }
+                // Backup signal that the dispatcher answered, in case the call-status message was missed.
+                if event == "participant-join",
+                   (json["participantLabel"] as? String)?.hasPrefix("callee-") == true,
+                   !self.dispatcherConnected {
+                    self.dispatcherConnected = true
+                    self.updateStatus("Call connected", color: .green)
                 }
             }
         }
