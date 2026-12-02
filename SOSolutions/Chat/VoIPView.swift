@@ -435,8 +435,17 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
         if type == "server",
            let event = json["event"] as? String {
+            let sessionId = json["sessionId"] as? String
+            let calleeJoined = json["calleeJoined"] as? Bool ?? false
             DispatchQueue.main.async {
-                if event == "registered" {
+                guard event == "registered", !self.callEnded,
+                      sessionId == nil || sessionId == self.currentSessionId else { return }
+                // On a reconnect, pick up an answer we missed while the socket was down.
+                if calleeJoined && !self.dispatcherConnected {
+                    self.dispatcherConnected = true
+                    self.updateStatus("Call connected", color: .green)
+                } else if !self.isConnected {
+                    // Don't overwrite a live call's status when the socket merely reconnects.
                     self.updateStatus("Session ready", color: .green)
                 }
             }
