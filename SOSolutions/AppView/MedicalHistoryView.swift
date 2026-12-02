@@ -219,6 +219,8 @@ struct MedicalHistoryView: View {
             // FALL BACK TO LOCAL FILE
             let data = try Data(contentsOf: localFileURL())
             profile = try JSONDecoder().decode(MedicalProfile.self, from: data)
+            try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete],
+                                                   ofItemAtPath: localFileURL().path)
             
         } catch {
             print("No saved profile yet")
