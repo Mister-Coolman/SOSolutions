@@ -106,6 +106,14 @@ The backend lives in [SOSolutions-Server](https://github.com/Mister-Coolman/SOSo
 
 5. Grant the permissions needed for the features you use, including microphone, camera, and location access. The on-device model downloads when first loaded; the app displays its download status.
 
+### App Attest
+
+The app uses [App Attest](https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity) to prove to the server that requests come from a genuine copy of the app. `AppAttestManager` attests a device key once per install, then gets a 4-hour bearer token that `SecretsHelper.serverRequest(url:)` attaches to every server request.
+
+- Enable the **App Attest** capability for the `SOSolutions.SOSolutions` App ID in the Apple Developer portal. The entitlements files already set `development` (Debug) and `production` (Release).
+- Simulators don't support App Attest and send only `X-App-Key`. They stop working if the server sets `REQUIRE_APP_ATTEST=true`.
+- Server setup is in the [server README](https://github.com/Mister-Coolman/SOSolutions-Server#app-attest).
+
 ## Project structure
 
 ```text

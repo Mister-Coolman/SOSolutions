@@ -24,6 +24,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     private var pingTimer: Timer?
 
     private var reconnectAttempt: Int = 0
+    private var callCancelled = false
     private var manuallyClosedSocket = false
 
     private var currentSessionId: String?
@@ -44,6 +45,19 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     // MARK: - Token Fetch
     func fetchToken(completion: (() -> Void)? = nil) {
         updateStatus("Fetching token…", color: .orange)
+        callCancelled = false
+        authorizeThenRequestToken(completion: completion, retryOnUnauthorized: true)
+    }
+
+    private func authorizeThenRequestToken(completion: (() -> Void)?, retryOnUnauthorized: Bool) {
+        Task {
+            await AppAttestManager.shared.authorize()
+            guard !callCancelled else { return }
+            requestToken(completion: completion, retryOnUnauthorized: retryOnUnauthorized)
+        }
+    }
+
+    private func requestToken(completion: (() -> Void)?, retryOnUnauthorized: Bool) {
 
         guard let components = URLComponents(string: tokenEndpoint) else {
             updateStatus("Invalid token URL", color: .red)
@@ -55,11 +69,20 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             return
         }
 
-        URLSession.shared.dataTask(with: SecretsHelper.serverRequest(url: url)) { [weak self] data, _, error in
+        URLSession.shared.dataTask(with: SecretsHelper.serverRequest(url: url)) { [weak self] data, response, error in
             guard let self else { return }
 
             if let error {
                 self.updateStatus("Token fetch failed: \(error.localizedDescription)", color: .red)
+                return
+            }
+
+            // Server may have dropped our App Attest token (restart, lost key): get a new one once.
+            if (response as? HTTPURLResponse)?.statusCode == 401, retryOnUnauthorized {
+                DispatchQueue.main.async {
+                    AppAttestManager.shared.invalidateToken()
+                    self.authorizeThenRequestToken(completion: completion, retryOnUnauthorized: false)
+                }
                 return
             }
 
@@ -77,6 +100,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             self.updateStatus("Ready", color: .green)
 
             DispatchQueue.main.async {
+                guard !self.callCancelled else { return }
                 completion?()
             }
         }.resume()
@@ -119,6 +143,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
     // MARK: - Hang Up
     func hangUp() {
+        callCancelled = true
         activeCall?.disconnect()
         activeCall = nil
         isConnected = false
@@ -140,20 +165,15 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
         updateStatus("Ending call…", color: .orange)
 
-        var request = SecretsHelper.serverRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+        postToServer(url, body: [
             "sessionId": sessionId
-        ])
-
-        URLSession.shared.dataTask(with: request) { [weak self] _, _, error in
+        ]) { [weak self] _, _, error in
             if let error {
                 print("end-call request failed: \(error.localizedDescription)")
                 DispatchQueue.main.async { self?.hangUp() }
             }
             // On success, wait for the 'call-ending' WS message
-        }.resume()
+        }
 
         // Safety net: hang up after 45s even if the WS message never arrives
         DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
@@ -180,20 +200,15 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         guard let sessionId = currentSessionId else { return }
         guard let url = URL(string: speakEndpoint) else { return }
 
-        var request = SecretsHelper.serverRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+        postToServer(url, body: [
             "sessionId": sessionId,
             "text": trimmed,
             "target": "callee"
-        ])
-
-        URLSession.shared.dataTask(with: request) { _, _, error in
+        ]) { _, _, error in
             if let error {
                 print("Speak error: \(error.localizedDescription)")
             }
-        }.resume()
+        }
     }
 
     // MARK: - Start PSTN leg after app leg connects
@@ -204,17 +219,12 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             return
         }
 
-        var request = SecretsHelper.serverRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+        postToServer(url, body: [
             "sessionId": sessionId,
             "to": phoneNumber,
             "callerNumber": introCallerNumber,
             "location": introLocation
-        ])
-
-        URLSession.shared.dataTask(with: request) { [weak self] _, _, error in
+        ]) { [weak self] _, _, error in
             if let error {
                 DispatchQueue.main.async {
                     self?.updateStatus("PSTN start failed: \(error.localizedDescription)", color: .red)
@@ -225,7 +235,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             DispatchQueue.main.async {
                 self?.updateStatus("Dialing remote party…", color: .orange)
             }
-        }.resume()
+        }
     }
 
     // MARK: - WebSocket
@@ -433,6 +443,19 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     func cancelledCallInviteReceived(cancelledCallInvite: CancelledCallInvite, error: Error) {}
 
     // MARK: - Helpers
+    // POSTs JSON to the server after making sure the App Attest token is fresh.
+    private func postToServer(_ url: URL, body: [String: Any],
+                              completion: @escaping (Data?, URLResponse?, Error?) -> Void) {
+        Task {
+            await AppAttestManager.shared.authorize()
+            var request = SecretsHelper.serverRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            URLSession.shared.dataTask(with: request, completionHandler: completion).resume()
+        }
+    }
+
     private func updateStatus(_ text: String, color: Color) {
         DispatchQueue.main.async {
             self.callStatus = text

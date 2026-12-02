@@ -78,10 +78,13 @@ struct SecretsHelper {
         return value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // URLRequest to SOSolutions-Server with the app key attached.
+    // URLRequest to SOSolutions-Server with the app key and App Attest token (if any) attached.
     static func serverRequest(url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         request.setValue(getAppAPIKey(), forHTTPHeaderField: "X-App-Key")
+        if let token = AppAttestManager.shared.currentToken {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         return request
     }
 }
