@@ -90,12 +90,14 @@ The backend lives in [SOSolutions-Server](https://github.com/Mister-Coolman/SOSo
 
    ```xcconfig
    SERVER_BASE_URL = https:/$()/your-server.up.railway.app
+   APP_API_KEY = same-value-as-server-APP_API_KEY
    PHONE_NUMBERS = +15555550100,+15555550101
    ```
 
    | Key | Purpose |
    | --- | --- |
    | `SERVER_BASE_URL` | Base URL of the [SOSolutions server](https://github.com/Mister-Coolman/SOSolutions-Server), no trailing slash. All API, WebSocket, and photo-description requests use it. |
+   | `APP_API_KEY` | Must match `APP_API_KEY` on the server. Sent as the `X-App-Key` header on every server request and the WebSocket. The server rejects requests without it. |
    | `PHONE_NUMBERS` | Comma-separated preset call destinations. Users can also enter a number or select a contact in the app. |
 
    `//` starts a comment in `.xcconfig` files, so write URLs as `https:/$()/host`.

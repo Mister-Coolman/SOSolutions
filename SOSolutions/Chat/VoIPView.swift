@@ -45,22 +45,17 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     func fetchToken(completion: (() -> Void)? = nil) {
         updateStatus("Fetching token…", color: .orange)
 
-        guard var components = URLComponents(string: tokenEndpoint) else {
+        guard let components = URLComponents(string: tokenEndpoint) else {
             updateStatus("Invalid token URL", color: .red)
             return
         }
-
-        let requestedIdentity = "ios-\(UUID().uuidString.prefix(8))"
-        components.queryItems = [
-            URLQueryItem(name: "identity", value: requestedIdentity)
-        ]
 
         guard let url = components.url else {
             updateStatus("Invalid token request", color: .red)
             return
         }
 
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
+        URLSession.shared.dataTask(with: SecretsHelper.serverRequest(url: url)) { [weak self] data, _, error in
             guard let self else { return }
 
             if let error {
@@ -145,7 +140,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
         updateStatus("Ending call…", color: .orange)
 
-        var request = URLRequest(url: url)
+        var request = SecretsHelper.serverRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
@@ -185,7 +180,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         guard let sessionId = currentSessionId else { return }
         guard let url = URL(string: speakEndpoint) else { return }
 
-        var request = URLRequest(url: url)
+        var request = SecretsHelper.serverRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
@@ -209,7 +204,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             return
         }
 
-        var request = URLRequest(url: url)
+        var request = SecretsHelper.serverRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
@@ -247,7 +242,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
         manuallyClosedSocket = false
         urlSession = URLSession(configuration: .default)
-        webSocket = urlSession?.webSocketTask(with: url)
+        webSocket = urlSession?.webSocketTask(with: SecretsHelper.serverRequest(url: url))
         webSocket?.resume()
         startPingTimer()
 

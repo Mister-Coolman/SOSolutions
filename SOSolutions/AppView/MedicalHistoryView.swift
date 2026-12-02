@@ -188,7 +188,7 @@ struct MedicalHistoryView: View {
             let data = try JSONEncoder().encode(profile)
             
             // ALWAYS SAVE LOCAL (testing + offline)
-            try data.write(to: localFileURL(), options: [.atomic])
+            try data.write(to: localFileURL(), options: [.atomic, .completeFileProtection])
             
             // ALSO SAVE TO ICLOUD IF SIGNED IN
 //            if let key = cloudKey() {

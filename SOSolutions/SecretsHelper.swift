@@ -67,4 +67,21 @@ struct SecretsHelper {
         return value.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
+
+    // Shared key the server expects in the X-App-Key header.
+    static func getAppAPIKey() -> String {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "APP_API_KEY") as? String,
+              !value.isEmpty, !value.hasPrefix("$(") else {
+            print("APP_API_KEY not set — add it to SOSolutions/Configs/Secrets.xcconfig")
+            return ""
+        }
+        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // URLRequest to SOSolutions-Server with the app key attached.
+    static func serverRequest(url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.setValue(getAppAPIKey(), forHTTPHeaderField: "X-App-Key")
+        return request
+    }
 }

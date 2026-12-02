@@ -64,7 +64,7 @@ struct FireworksService {
             "temperature": 0.5
         ]
         
-        var request = URLRequest(url: url)
+        var request = SecretsHelper.serverRequest(url: url)
         request.httpMethod = "POST"
         request.addValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 60

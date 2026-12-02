@@ -4,6 +4,8 @@
 <dict>
 	<key>PHONE_NUMBERS</key>
 	<string>$(PHONE_NUMBERS)</string>
+	<key>APP_API_KEY</key>
+	<string>$(APP_API_KEY)</string>
 	<key>SERVER_BASE_URL</key>
 	<string>$(SERVER_BASE_URL)</string>
 	<key>UIBackgroundModes</key>
