@@ -72,17 +72,30 @@ struct FireworksService {
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
         
         let (data, response) = try await URLSession.shared.data(for: request)
-        
+
+        // Log raw response to help diagnose format issues
+        if let raw = String(data: data, encoding: .utf8) {
+            print("Fireworks raw response: \(raw.prefix(800))")
+        }
+
         guard let httpResponse = response as? HTTPURLResponse,
               200...299 ~= httpResponse.statusCode else {
             throw NSError(domain: "FireworksService", code: 0, userInfo: [NSLocalizedDescriptionKey: "Invalid response from API."])
         }
-        
-        let decoded = try JSONDecoder().decode(FireworksResponse.self, from: data)
-        
-        let text = decoded.choices.first?.message.content ?? "No text available."
-        
-        return parseDescriptions(from: text)
+
+        do {
+            let decoded = try JSONDecoder().decode(FireworksResponse.self, from: data)
+            let msg = decoded.choices.first?.message
+            let text = msg?.content ?? msg?.reasoning_content ?? ""
+            guard !text.isEmpty else {
+                print("Fireworks: decoded OK but both content and reasoning_content are nil/empty")
+                throw NSError(domain: "FireworksService", code: 1, userInfo: [NSLocalizedDescriptionKey: "Empty response content."])
+            }
+            return parseDescriptions(from: text)
+        } catch {
+            print("Fireworks decode error: \(error)")
+            throw error
+        }
     }
 
     private static func parseDescriptions(from text: String) -> [String] {
