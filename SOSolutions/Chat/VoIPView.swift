@@ -238,7 +238,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     private func connectWebSocket(sessionId: String) {
         guard var components = URLComponents(string: serverBase) else { return }
         components.scheme = components.scheme == "https" ? "wss" : "ws"
-        components.path = "/app"
+        components.path += "/app"
         components.queryItems = [
             URLQueryItem(name: "sessionId", value: sessionId)
         ]
