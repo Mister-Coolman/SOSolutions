@@ -75,6 +75,9 @@ struct FireworksService {
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
+        if (response as? HTTPURLResponse)?.statusCode == 401 {
+            AppAttestManager.shared.invalidateToken()
+        }
         guard let httpResponse = response as? HTTPURLResponse,
               200...299 ~= httpResponse.statusCode else {
             throw NSError(domain: "FireworksService", code: 0, userInfo: [NSLocalizedDescriptionKey: "Invalid response from API."])

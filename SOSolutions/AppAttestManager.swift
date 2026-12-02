@@ -31,6 +31,12 @@ final class AppAttestManager {
         tokenExpiry > Date() ? token : nil
     }
 
+    // Call when the server rejects the token (401) so the next authorize() gets a new one.
+    func invalidateToken() {
+        token = nil
+        tokenExpiry = .distantPast
+    }
+
     // Ensures a token with at least `refreshMargin` left, if App Attest is available.
     func authorize() async {
         guard DCAppAttestService.shared.isSupported else { return }
