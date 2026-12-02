@@ -1,0 +1,3 @@
+// Copy to SOSolutions/Configs/Config.xcconfig (Release) and SOSolutions/Configs/Debug.xcconfig (Debug).
+// Values live in Secrets.xcconfig, which must sit in the same folder.
+#include "Secrets.xcconfig"

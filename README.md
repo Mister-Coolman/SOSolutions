@@ -77,7 +77,15 @@ The backend lives in [SOSolutions-Server](https://github.com/Mister-Coolman/SOSo
 
 2. Allow Xcode to resolve the Swift Package Manager dependencies.
 
-3. The project reads its configuration from two gitignored files: `SOSolutions/Configs/Debug.xcconfig` (Debug) and `SOSolutions/Configs/Config.xcconfig` (Release). Copy `Config.example.xcconfig` to both and fill in the values:
+3. The project reads its configuration from three gitignored files in `SOSolutions/Configs/`. `Debug.xcconfig` (Debug) and `Config.xcconfig` (Release) each contain only `#include "Secrets.xcconfig"`, and `Secrets.xcconfig` holds the values. Copy the templates from `ConfigExamples/`:
+
+   ```sh
+   cp ConfigExamples/Config.xcconfig SOSolutions/Configs/Config.xcconfig
+   cp ConfigExamples/Config.xcconfig SOSolutions/Configs/Debug.xcconfig
+   cp ConfigExamples/Secrets.xcconfig SOSolutions/Configs/Secrets.xcconfig
+   ```
+
+   Then fill in `Secrets.xcconfig`:
 
    ```xcconfig
    SERVER_BASE_URL = https:/$()/your-server.up.railway.app
