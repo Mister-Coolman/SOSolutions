@@ -375,6 +375,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             let isFinal = json["isFinal"] as? Bool ?? false
 
             DispatchQueue.main.async {
+                // Only the dispatcher's line is transcribed, and only after they
+                // pick up, so hearing them means they've answered — even if every
+                // answer/join event was missed.
+                if !transcript.isEmpty, !self.dispatcherConnected, !self.callEnded {
+                    self.dispatcherConnected = true
+                    self.updateStatus("Call connected", color: .green)
+                }
                 self.onTranscriptionUpdate?(transcript, isFinal)
             }
         }
