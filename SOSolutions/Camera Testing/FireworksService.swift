@@ -12,6 +12,8 @@ struct FireworksService {
     private static let modelName = "accounts/fireworks/models/deepseek-v4p1-flash"
 
     static func analyzeImage(_ image: UIImage) async throws -> [String] {
+        await AppAttestManager.shared.authorize()
+
         guard let imageData = image.jpegData(compressionQuality: 0.8) else {
             throw URLError(.badURL)
         }
@@ -73,6 +75,9 @@ struct FireworksService {
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
+        if (response as? HTTPURLResponse)?.statusCode == 401 {
+            AppAttestManager.shared.invalidateToken()
+        }
         guard let httpResponse = response as? HTTPURLResponse,
               200...299 ~= httpResponse.statusCode else {
             throw NSError(domain: "FireworksService", code: 0, userInfo: [NSLocalizedDescriptionKey: "Invalid response from API."])
