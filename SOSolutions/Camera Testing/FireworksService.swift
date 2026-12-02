@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 
 struct FireworksService {
-    private static let modelName = "accounts/fireworks/models/qwen3p6-plus"
+    private static let modelName = "accounts/fireworks/models/deepseek-v4p1-flash"
 
     static func analyzeImage(_ image: UIImage) async throws -> [String] {
         guard let imageData = image.jpegData(compressionQuality: 0.8) else {
@@ -42,7 +42,7 @@ struct FireworksService {
             "max_tokens": 400,
             // Qwen 3.6 Plus: disable internal thinking so the response is the
             // final answer only, not a chain-of-thought preamble.
-            "enable_thinking": false,
+            // "enable_thinking": false,
             "reasoning_effort": "none",
             "messages": [
                 [
