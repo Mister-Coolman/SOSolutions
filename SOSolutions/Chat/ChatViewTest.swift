@@ -10,6 +10,8 @@ struct Message: Identifiable, Equatable {
     var simpleText: String? = nil
     let isUser: Bool
     var showSimple: Bool = false
+    /// Typed reply the server didn't accept, so the dispatcher never heard it.
+    var sendFailed: Bool = false
 }
 
 struct ChatViewTest: View {
@@ -43,9 +45,11 @@ struct ChatViewTest: View {
     @State private var isRemoteSpeaking = false
     @State private var isStartingCall = false
     @State private var hasStartedCall = false
+    @State private var isEndingCall = false
 
     // Local simplifier
     @State private var llm = LLMEvaluator()
+    @State private var simplifyingMessageID: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -77,6 +81,12 @@ struct ChatViewTest: View {
             silenceTimer?.invalidate()
             silenceTimer = nil
         }
+        .onChange(of: voiceManager.callEnded) { _, ended in
+            // Close the screen only after the goodbye has played and the call is down.
+            if ended && isEndingCall {
+                leaveChat()
+            }
+        }
         .onChange(of: cameraImage) { _, newImage in
             guard let newImage else { return }
             image = newImage
@@ -92,18 +102,24 @@ struct ChatViewTest: View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 Button {
-                    withAnimation(.easeInOut) {
-                        inChat = false
-                    }
-                    voiceManager.gracefulHangUp()
+                    endCall()
                 } label: {
-                    Image(systemName: "phone.down.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 48, height: 48)
-                        .background(Color.red)
-                        .clipShape(Circle())
+                    Group {
+                        if isEndingCall {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            Image(systemName: voiceManager.callEnded ? "xmark" : "phone.down.fill")
+                                .font(.system(size: 20, weight: .semibold))
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(voiceManager.callEnded ? Color.gray : Color.red)
+                    .clipShape(Circle())
                 }
+                .disabled(isEndingCall)
+                .accessibilityLabel(voiceManager.callEnded ? "Close" : "Hang up")
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(callNumber.isEmpty ? "Voice call" : callNumber)
@@ -227,15 +243,24 @@ struct ChatViewTest: View {
                     Text(message.wrappedValue.showSimple ? "Tap to show original" : "Tap to simplify")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                } else if message.wrappedValue.sendFailed {
+                    Label("Not delivered. Tap to retry.", systemImage: "exclamationmark.circle")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.9))
                 }
             }
             .padding(12)
-            .background(message.wrappedValue.isUser ? Color.accentColor : Color(.secondarySystemBackground))
+            .background(userBubbleColor(for: message.wrappedValue))
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(Rectangle())
             .onTapGesture {
-                guard !message.wrappedValue.isUser else { return }
-                handleMessageTap(message)
+                if message.wrappedValue.isUser {
+                    if message.wrappedValue.sendFailed {
+                        deliver(messageID: message.wrappedValue.id)
+                    }
+                } else {
+                    handleMessageTap(message)
+                }
             }
 
             if !message.wrappedValue.isUser {
@@ -343,6 +368,11 @@ struct ChatViewTest: View {
         return ""
     }
 
+    private func userBubbleColor(for message: Message) -> Color {
+        guard message.isUser else { return Color(.secondarySystemBackground) }
+        return message.sendFailed ? Color.red.opacity(0.75) : Color.accentColor
+    }
+
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
         DispatchQueue.main.async {
             withAnimation(.easeOut(duration: 0.2)) {
@@ -396,7 +426,7 @@ struct ChatViewTest: View {
             }
         }
 
-        voiceManager.introCallerNumber = loadCallerNumber()
+        voiceManager.introCallerNumber = MedicalProfile.loadSaved()?.phoneNumber ?? ""
         locationManager.requestLocation { address in
             voiceManager.introLocation = address
         }
@@ -407,16 +437,23 @@ struct ChatViewTest: View {
         }
     }
 
-    private func loadCallerNumber() -> String {
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("medicalProfile.json")
-        guard let data = try? Data(contentsOf: url),
-              let profile = try? JSONDecoder().decode(MedicalProfile.self, from: data) else {
-            return ""
+    // MARK: - End Call
+    private func endCall() {
+        // Call already over (or never started): just close the screen.
+        if voiceManager.callEnded {
+            leaveChat()
+            return
         }
-        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete],
-                                               ofItemAtPath: url.path)
-        return profile.phoneNumber
+        // Keep this screen (and the call manager) alive until the goodbye has
+        // played and the call is down; onChange(of: callEnded) then closes it.
+        isEndingCall = true
+        voiceManager.gracefulHangUp()
+    }
+
+    private func leaveChat() {
+        withAnimation(.easeInOut) {
+            inChat = false
+        }
     }
 
     // MARK: - Commit transcript as a new message bubble
@@ -511,8 +548,19 @@ struct ChatViewTest: View {
         guard !trimmed.isEmpty else { return }
 
         inputText = ""
-        messages.append(Message(text: trimmed, isUser: true))
-        voiceManager.speak(trimmed)
+        let message = Message(text: trimmed, isUser: true)
+        messages.append(message)
+        deliver(messageID: message.id)
+    }
+
+    // Sends a typed reply to the dispatcher and marks it if the server rejects it.
+    private func deliver(messageID: UUID) {
+        guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        messages[index].sendFailed = false
+        voiceManager.speak(messages[index].text) { ok in
+            guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
+            messages[i].sendFailed = !ok
+        }
     }
 
     // MARK: - Image analysis
@@ -530,37 +578,57 @@ struct ChatViewTest: View {
         isLoading = false
     }
 
+    private static let simplifyFailedText = "Unable to simplify (tap to retry)"
+
     private func handleMessageTap(_ message: Binding<Message>) {
-        if message.wrappedValue.showSimple {
+        let failed = message.wrappedValue.simpleText == Self.simplifyFailedText
+
+        if message.wrappedValue.showSimple && !failed {
             message.wrappedValue.showSimple = false
             return
         }
 
         if let simpleText = message.wrappedValue.simpleText,
            !simpleText.isEmpty,
-           simpleText != "Simplifying…" {
+           simpleText != "Simplifying…",
+           !failed {
             message.wrappedValue.showSimple = true
             return
         }
+
+        // The model handles one message at a time; a second request would be
+        // dropped and read back the first message's output.
+        guard simplifyingMessageID == nil, !llm.running else { return }
+
+        let messageID = message.wrappedValue.id
+        let originalText = message.wrappedValue.text
+        simplifyingMessageID = messageID
 
         // Show immediate feedback so it's clear the tap registered
         message.wrappedValue.simpleText = "Simplifying…"
         message.wrappedValue.showSimple = true
 
-        let originalText = message.wrappedValue.text
         print("LLM: tap registered — requesting simplification")
-        Task {
+        Task { @MainActor in
             await llm.generate(prompt: originalText, type: 0)
             let output = llm.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            await MainActor.run {
-                if output.isEmpty {
-                    print("LLM: output empty after generate — model likely stuck or not supported")
-                    message.wrappedValue.simpleText = "Unable to simplify (tap to retry)"
-                } else {
-                    message.wrappedValue.simpleText = output
-                }
-                message.wrappedValue.showSimple = true
+            simplifyingMessageID = nil
+
+            // Look the message up again: the list may have changed while waiting.
+            guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
+            guard messages[i].text == originalText else {
+                // More transcript was added meanwhile; this output is stale.
+                messages[i].simpleText = nil
+                messages[i].showSimple = false
+                return
             }
+            if output.isEmpty {
+                print("LLM: output empty after generate — model likely stuck or not supported")
+                messages[i].simpleText = Self.simplifyFailedText
+            } else {
+                messages[i].simpleText = output
+            }
+            messages[i].showSimple = true
         }
     }
 

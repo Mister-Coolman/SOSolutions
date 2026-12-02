@@ -9,8 +9,9 @@ import SwiftUI
 
 struct mainView: View {
     
-    let username: String
     @Binding var inChat: Bool
+    // Name from the saved medical profile; empty until the user enters one.
+    @State private var username: String = ""
     @State private var showYesNo: Bool = false
     @State private var showMedicalHistory: Bool = false
     @State private var selectedNumberOption: String = ""
@@ -58,9 +59,11 @@ struct mainView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("WELCOME")
                         .font(.largeTitle)
-                    Text(username.uppercased())
-                        .font(.largeTitle)
-                        .fontWeight(.bold)
+                    if !username.isEmpty {
+                        Text(username.uppercased())
+                            .font(.largeTitle)
+                            .fontWeight(.bold)
+                    }
                 }
                 
                 Spacer()
@@ -252,6 +255,7 @@ struct mainView: View {
                 .foregroundStyle(Color.blue)
         }
         .onAppear {
+            loadUsername()
             if selectedNumberOption.isEmpty {
                 if callNumber.isEmpty {
                     selectedNumberOption = phoneNumbers.first ?? customOption
@@ -300,8 +304,13 @@ struct mainView: View {
             }
             .frame(width: 0, height: 0)
         )
-        .sheet(isPresented: $showMedicalHistory) {
+        .sheet(isPresented: $showMedicalHistory, onDismiss: loadUsername) {
             MedicalHistoryView()
         }
+    }
+
+    private func loadUsername() {
+        username = MedicalProfile.loadSaved()?.name
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 }

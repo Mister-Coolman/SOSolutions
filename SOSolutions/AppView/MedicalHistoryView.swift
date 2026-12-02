@@ -19,6 +19,27 @@ struct MedicalProfile: Codable, Equatable {
     var allergies: [String] = []
     var illnesses: [String] = []
 }
+extension MedicalProfile {
+    /// Where the profile is saved on this device.
+    static var savedFileURL: URL {
+        FileManager.default
+            .urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("medicalProfile.json")
+    }
+
+    /// The profile saved on this device, or nil if none has been saved yet.
+    static func loadSaved() -> MedicalProfile? {
+        let url = savedFileURL
+        guard let data = try? Data(contentsOf: url),
+              let profile = try? JSONDecoder().decode(MedicalProfile.self, from: data) else {
+            return nil
+        }
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete],
+                                               ofItemAtPath: url.path)
+        return profile
+    }
+}
+
 struct Address: Codable, Identifiable, Equatable {
     var id = UUID()
     var street: String = ""
@@ -165,9 +186,7 @@ struct MedicalHistoryView: View {
     
     /// Always save locally (for preview + testing)
     private func localFileURL() -> URL {
-        FileManager.default
-            .urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("medicalProfile.json")
+        MedicalProfile.savedFileURL
     }
     
     /// If signed in, use Apple user ID as iCloud key
