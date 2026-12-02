@@ -413,6 +413,8 @@ struct ChatViewTest: View {
               let profile = try? JSONDecoder().decode(MedicalProfile.self, from: data) else {
             return ""
         }
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete],
+                                               ofItemAtPath: url.path)
         return profile.phoneNumber
     }
 
