@@ -18,7 +18,10 @@ struct FireworksService {
 
         let base64Image = imageData.base64EncodedString()
 
-        let url = URL(string: "https://sosolutions-server-production.up.railway.app/fireworks/chat")!
+        guard let url = URL(string: "\(SecretsHelper.getServerBaseURL())/fireworks/chat"),
+              url.host != nil else {
+            throw URLError(.badURL)
+        }
 
         let prompt = """
             You are responsible for conveying critical information to a 911 dispatcher. You are facilitating communication between members of the deaf community and emergency services. When a user takes an image of their surroundings or other critical information pertaining to the situation, your role is to translate the visual information into text in a manner that is relevant, precise, and does not lose meaning.
