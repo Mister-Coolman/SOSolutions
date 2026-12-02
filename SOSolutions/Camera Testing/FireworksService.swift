@@ -12,6 +12,8 @@ struct FireworksService {
     private static let modelName = "accounts/fireworks/models/deepseek-v4p1-flash"
 
     static func analyzeImage(_ image: UIImage) async throws -> [String] {
+        await AppAttestManager.shared.authorize()
+
         guard let imageData = image.jpegData(compressionQuality: 0.8) else {
             throw URLError(.badURL)
         }

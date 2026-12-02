@@ -44,6 +44,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     // MARK: - Token Fetch
     func fetchToken(completion: (() -> Void)? = nil) {
         updateStatus("Fetching token…", color: .orange)
+        Task {
+            await AppAttestManager.shared.authorize()
+            requestToken(completion: completion)
+        }
+    }
+
+    private func requestToken(completion: (() -> Void)?) {
 
         guard let components = URLComponents(string: tokenEndpoint) else {
             updateStatus("Invalid token URL", color: .red)
