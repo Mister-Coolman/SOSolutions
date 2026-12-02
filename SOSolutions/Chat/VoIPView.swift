@@ -34,8 +34,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     var introLocation: String = ""
 
     // MARK: - Server configuration
-    // Replace with your real server base URL
-    private let serverBase = "https://sosolutions-server-production.up.railway.app"
+    private let serverBase = SecretsHelper.getServerBaseURL()
 
     private var tokenEndpoint: String { "\(serverBase)/token" }
     private var startSessionEndpoint: String { "\(serverBase)/start-session" }

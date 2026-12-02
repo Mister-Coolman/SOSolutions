@@ -77,24 +77,23 @@ The backend lives in [SOSolutions-Server](https://github.com/Mister-Coolman/SOSo
 
 2. Allow Xcode to resolve the Swift Package Manager dependencies.
 
-3. The project references two local configuration files: `SOSolutions/Configs/Debug.xcconfig` and `SOSolutions/Configs/Config.xcconfig`. Create them if they are missing. To provide preset call destinations, add a comma-separated list of phone numbers in E.164 format:
+3. The project reads its configuration from two gitignored files: `SOSolutions/Configs/Debug.xcconfig` (Debug) and `SOSolutions/Configs/Config.xcconfig` (Release). Copy `Config.example.xcconfig` to both and fill in the values:
 
    ```xcconfig
+   SERVER_BASE_URL = https:/$()/your-server.up.railway.app
    PHONE_NUMBERS = +15555550100,+15555550101
    ```
 
-   Replace the example numbers with your own call destinations. Users can also enter a number or select a contact in the app.
+   | Key | Purpose |
+   | --- | --- |
+   | `SERVER_BASE_URL` | Base URL of the [SOSolutions server](https://github.com/Mister-Coolman/SOSolutions-Server), no trailing slash. All API, WebSocket, and photo-description requests use it. |
+   | `PHONE_NUMBERS` | Comma-separated preset call destinations. Users can also enter a number or select a contact in the app. |
 
-4. If running your own backend, update both server URLs:
+   `//` starts a comment in `.xcconfig` files, so write URLs as `https:/$()/host`.
 
-   - `serverBase` in `SOSolutions/Chat/VoIPView.swift`
-   - The `/fireworks/chat` URL in `SOSolutions/Camera Testing/FireworksService.swift`
+4. Select your development team and bundle identifier under **Signing & Capabilities**, choose your device, and build and run.
 
-   Both currently point to the Railway deployment. The active calling code constructs its endpoints from `serverBase`.
-
-5. Select your development team and bundle identifier under **Signing & Capabilities**, choose your device, and build and run.
-
-6. Grant the permissions needed for the features you use, including microphone, camera, and location access. The on-device model downloads when first loaded; the app displays its download status.
+5. Grant the permissions needed for the features you use, including microphone, camera, and location access. The on-device model downloads when first loaded; the app displays its download status.
 
 ## Project structure
 

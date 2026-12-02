@@ -57,19 +57,14 @@ struct SecretsHelper {
             .filter { !$0.isEmpty }
     }
     
-    static func getTokenEndpoint() -> String {
-        guard let tokenEndpoint = Bundle.main.object(forInfoDictionaryKey: "TOKEN_ENDPOINT") as? String else {
-            print("TOKEN_ENDPOINT not found in Info.plist")
+    // Base URL of SOSolutions-Server, e.g. "https://example.up.railway.app" (no trailing slash).
+    static func getServerBaseURL() -> String {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "SERVER_BASE_URL") as? String,
+              !value.isEmpty, !value.hasPrefix("$(") else {
+            print("SERVER_BASE_URL not set — add it to SOSolutions/Configs/*.xcconfig")
             return ""
         }
-        return tokenEndpoint
-    }
-    
-    static func getNgrokURL() -> String {
-        guard let NGROK = Bundle.main.object(forInfoDictionaryKey: "NGROK_URL") as? String else {
-            print("NGROK_URL not found in Info.plist")
-            return ""
-        }
-        return NGROK
+        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 }
