@@ -1,6 +1,5 @@
 import SwiftUI
 import Combine
-import AVFoundation
 import TwilioVoice
 
 final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, NotificationDelegate {
@@ -16,8 +15,8 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     /// True once the dispatcher has answered; replies can't be heard before that.
     @Published private(set) var dispatcherConnected: Bool = false
 
-    // MARK: - ChatView compatibility callbacks
-    // ChatView expects: (text, isFinal)
+    // MARK: - Chat screen callbacks
+    // Transcription updates: (text, isFinal)
     var onTranscriptionUpdate: ((String, Bool) -> Void)?
     var onSpeakingStateChange: ((Bool) -> Void)?
 
@@ -115,8 +114,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     }
 
     // MARK: - Outbound Call
-    // ChatView calls makeCall(to:), so keep the same public API.
-    // Internally:
+    // Steps:
     // 1) create sessionId
     // 2) connect app leg via Twilio Voice SDK with sessionId
     // 3) ask server to start PSTN leg into same conference
