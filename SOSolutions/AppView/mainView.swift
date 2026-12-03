@@ -97,16 +97,22 @@ struct mainView: View {
                     showYesNo.toggle()
                 }
             } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 320, height: 320)
-                    
-                    Image(systemName: "phone.fill")
-                        .font(.system(size: 180))
-                        .foregroundStyle(Color.white)
-                }
+                // Up to 320 pt, smaller when the screen (or large text) leaves less room.
+                Circle()
+                    .fill(Color.green)
+                    .overlay {
+                        Image(systemName: "phone.fill")
+                            .resizable()
+                            .scaledToFit()
+                            .foregroundStyle(Color.white)
+                            .scaleEffect(0.55) // icon stays in proportion at any size
+                    }
+                    .frame(maxWidth: 320, maxHeight: 320)
+                    .aspectRatio(1, contentMode: .fit)
+                    .padding(.horizontal, 24)
             }
+            // Sized before the Spacers, so it gets up to 320 pt rather than a third of the gap.
+            .layoutPriority(1)
             .accessibilityLabel("Call")
             .accessibilityHint("Asks you to confirm before calling")
             
@@ -125,6 +131,7 @@ struct mainView: View {
                     }
                 }
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true) // the circle shrinks, not the number
                 .padding(.top, 24)
                 .padding(.horizontal, 20)
                 .transition(.opacity)
@@ -190,14 +197,15 @@ struct mainView: View {
                                 HStack(spacing: 6) {
                                     if option == customOption {
                                         Image(systemName: "pencil")
-                                            .font(.system(size: 13, weight: .medium))
+                                            .font(.footnote.weight(.medium))
                                     }
                                     Text(option == customOption ? "Custom" : option)
-                                        .font(.system(size: 15, weight: .medium))
+                                        .font(.subheadline.weight(.medium))
                                         .lineLimit(1)
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 10)
+                                .frame(minHeight: 44)
                                 .background(isSelected ? Color.accentColor : Color(.secondarySystemBackground))
                                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                                 .clipShape(Capsule())
@@ -215,12 +223,13 @@ struct mainView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "person.crop.circle")
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.footnote.weight(.medium))
                                 Text("Contacts")
-                                    .font(.system(size: 15, weight: .medium))
+                                    .font(.subheadline.weight(.medium))
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
+                            .frame(minHeight: 44)
                             .background(Color(.secondarySystemBackground))
                             .foregroundStyle(Color.accentColor)
                             .clipShape(Capsule())
@@ -236,33 +245,45 @@ struct mainView: View {
 
                 if isUsingCustomNumber {
                     VStack(alignment: .leading, spacing: 6) {
-                        TextField("e.g. +15185551234", text: $customPhoneNumber)
-                            .id(customFieldID)
-                            .keyboardType(.phonePad)
-                            .textContentType(.telephoneNumber)
-                            .font(.title3)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                            .background(Color(.secondarySystemBackground))
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(
-                                        !customPhoneNumber.isEmpty && !isValidCallNumber
-                                            ? Color.red.opacity(0.6)
-                                            : Color.gray.opacity(0.2),
-                                        lineWidth: 1
-                                    )
-                            )
-                            .focused($isCustomNumberFocused)
+                        // The number pad has no return key, and a keyboard toolbar may not show
+                        // here (no NavigationStack), so Done sits beside the field.
+                        HStack(spacing: 12) {
+                            TextField("e.g. +15185551234", text: $customPhoneNumber)
+                                .id(customFieldID)
+                                .keyboardType(.phonePad)
+                                .textContentType(.telephoneNumber)
+                                .font(.title3)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                                .background(Color(.secondarySystemBackground))
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(
+                                            !customPhoneNumber.isEmpty && !isValidCallNumber
+                                                ? Color.red.opacity(0.6)
+                                                : Color.gray.opacity(0.2),
+                                            lineWidth: 1
+                                        )
+                                )
+                                .focused($isCustomNumberFocused)
+
+                            if isCustomNumberFocused {
+                                Button("Done") { finishCustomNumber() }
+                                    .fontWeight(.semibold)
+                                    .frame(minHeight: 44)
+                            }
+                        }
 
                         if !customPhoneNumber.isEmpty && !isValidCallNumber {
                             Text("Enter a valid phone number")
+                                .fixedSize(horizontal: false, vertical: true)
                                 .font(.caption)
                                 .foregroundStyle(.red)
                                 .padding(.horizontal, 4)
                         } else if needsNormalizationPreview {
                             Text("Will dial: \(normalizedCallNumber)")
+                                .fixedSize(horizontal: false, vertical: true)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 4)
@@ -314,17 +335,6 @@ struct mainView: View {
                 callNumber = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") {
-                    if let normalized = SecretsHelper.normalizeToE164(customPhoneNumber) {
-                        customPhoneNumber = normalized
-                    }
-                    isCustomNumberFocused = false
-                }
-            }
-        }
         .background(
             ContactPickerRepresentable(isPresented: $showContactPicker) { number in
                 if isUsingCustomNumber {
@@ -339,6 +349,13 @@ struct mainView: View {
         .sheet(isPresented: $showMedicalHistory, onDismiss: loadUsername) {
             MedicalHistoryView()
         }
+    }
+
+    private func finishCustomNumber() {
+        if let normalized = SecretsHelper.normalizeToE164(customPhoneNumber) {
+            customPhoneNumber = normalized
+        }
+        isCustomNumberFocused = false
     }
 
     private func loadUsername() {

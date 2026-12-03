@@ -64,6 +64,10 @@ listed if the contract changed.
   the user can launch one cloud session per part, each on its own branch.
 - Contract changes span both repos: list the app part and server part separately. The
   server deploys first and must keep the current App Store build working.
+- Stacked PRs (one based on another's branch): merge the bottom one, then check that the
+  next one's base has switched to `main` before merging it. Merged too soon, it lands in the
+  old base branch instead (this happened to #13). Prefer basing each PR on `main` when the
+  changes don't overlap.
 
 ## Repo conventions
 

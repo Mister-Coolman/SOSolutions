@@ -21,7 +21,9 @@ struct ChatViewTest: View {
 
     @State private var messages: [Message] = []
     @State private var inputText: String = ""
-    @State private var composerHeight: CGFloat = 44
+    // One body line at the current text size (so large text isn't clipped before the
+    // first measurement), within the 44...120 the text view allows.
+    @State private var composerHeight: CGFloat = min(max(UIFont.preferredFont(forTextStyle: .body).lineHeight + 4, 44), 120)
     @FocusState private var isComposerFocused: Bool
 
     // Camera / image analysis
@@ -41,9 +43,11 @@ struct ChatViewTest: View {
 
     // Speaking state from VoIP manager
     @State private var isRemoteSpeaking = false
-    @State private var isStartingCall = false
     @State private var hasStartedCall = false
     @State private var isEndingCall = false
+    @State private var confirmHangUp = false
+    // Bumped for each new dispatcher bubble (or new words in one): drives the haptic.
+    @State private var dispatcherSpeechTick = 0
 
     // Local simplifier
     @State private var llm = LLMEvaluator()
@@ -100,13 +104,36 @@ struct ChatViewTest: View {
             CameraPicker(image: $cameraImage)
                 .ignoresSafeArea()
         }
+        // Vibration is how many deaf users notice things: dispatcher answered, new
+        // dispatcher speech, a reply that wasn't delivered, call over.
+        .sensoryFeedback(.success, trigger: voiceManager.dispatcherConnected) { old, new in !old && new }
+        .sensoryFeedback(.impact(weight: .medium), trigger: dispatcherSpeechTick)
+        .sensoryFeedback(.error, trigger: failedReplyCount) { old, new in new > old }
+        .sensoryFeedback(.warning, trigger: voiceManager.callEnded) { old, new in !old && new }
+        .confirmationDialog("End the call?", isPresented: $confirmHangUp, titleVisibility: .visible) {
+            Button("Hang up", role: .destructive) {
+                endCall()
+            }
+            Button("Stay on the call", role: .cancel) {}
+        } message: {
+            Text("We'll try to tell the dispatcher you hung up.")
+        }
+    }
+
+    private var failedReplyCount: Int {
+        messages.filter { $0.sendFailed }.count
     }
 
     private var header: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 Button {
-                    endCall()
+                    // Ending a 911 call by accident is hard to undo: confirm first.
+                    if voiceManager.callEnded {
+                        endCall()
+                    } else {
+                        confirmHangUp = true
+                    }
                 } label: {
                     Group {
                         if isEndingCall {
@@ -327,15 +354,45 @@ struct ChatViewTest: View {
     }
 
     private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let composerNote {
+                Text(composerNote)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            composerRow
+        }
+    }
+
+    // Why the user can't send right now, if they can't.
+    private var composerNote: String? {
+        if voiceManager.callEnded { return "The call has ended." }
+        if isEndingCall { return "Ending the call…" }
+        if !voiceManager.isConnected || !voiceManager.dispatcherConnected {
+            return "You can send messages once the dispatcher answers. You can type now."
+        }
+        return nil
+    }
+
+    private var composerRow: some View {
         HStack(alignment: .bottom, spacing: 10) {
             GrowingTextView(text: $inputText, measuredHeight: $composerHeight)
                 .focused($isComposerFocused)
-                .frame(minHeight: 44, maxHeight: 120)
+                .frame(height: composerHeight)
+                .overlay(alignment: .topLeading) {
+                    if inputText.isEmpty {
+                        Text("Message to dispatcher")
+                            .foregroundStyle(.tertiary)
+                            .padding(.top, 2)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(Color(.secondarySystemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .disabled(!voiceManager.isConnected)
+                .disabled(voiceManager.callEnded)
 
             Button {
                 sendMessage()
@@ -348,6 +405,7 @@ struct ChatViewTest: View {
                     .clipShape(Circle())
             }
             .disabled(!canSend)
+            .accessibilityLabel("Send")
         }
     }
 
@@ -362,9 +420,6 @@ struct ChatViewTest: View {
     }
 
     private var statusText: String {
-        if isStartingCall && !voiceManager.isConnected {
-            return "Starting call…"
-        }
         if isRemoteSpeaking {
             return "Speaking"
         }
@@ -445,6 +500,7 @@ struct ChatViewTest: View {
     // as it becomes a bubble.
     private func announceDispatcher(_ text: String) {
         guard !text.isEmpty else { return }
+        dispatcherSpeechTick += 1
         announce("Dispatcher: \(text)")
     }
 
@@ -479,7 +535,6 @@ struct ChatViewTest: View {
 
     // MARK: - Start Call
     private func startCall() {
-        isStartingCall = true
 
         voiceManager.onTranscriptionUpdate = { text, isFinal in
             DispatchQueue.main.async {
@@ -527,7 +582,6 @@ struct ChatViewTest: View {
         }
 
         voiceManager.fetchToken {
-            isStartingCall = false
             voiceManager.makeCall(to: callNumber)
         }
     }
@@ -764,6 +818,8 @@ private struct GrowingTextView: UIViewRepresentable {
         textView.isScrollEnabled = true
         textView.backgroundColor = .clear
         textView.font = UIFont.preferredFont(forTextStyle: .body)
+        textView.adjustsFontForContentSizeCategory = true
+        textView.accessibilityLabel = "Message to dispatcher"
         textView.textContainerInset = UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
         textView.textContainer.lineFragmentPadding = 0
         textView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -777,9 +833,11 @@ private struct GrowingTextView: UIViewRepresentable {
         }
 
         DispatchQueue.main.async {
+            // Before the first layout the width is 0 and every line wraps: skip it.
+            guard uiView.bounds.width > 0 else { return }
             let fittingSize = CGSize(width: uiView.bounds.width, height: .greatestFiniteMagnitude)
-            let size = uiView.sizeThatFits(fittingSize)
-            measuredHeight = min(max(size.height, 44), 120)
+            let height = min(max(uiView.sizeThatFits(fittingSize).height, 44), 120)
+            if abs(measuredHeight - height) > 0.5 { measuredHeight = height }
         }
     }
 
@@ -797,8 +855,8 @@ private struct GrowingTextView: UIViewRepresentable {
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text
             let fittingSize = CGSize(width: textView.bounds.width, height: .greatestFiniteMagnitude)
-            let size = textView.sizeThatFits(fittingSize)
-            parent.measuredHeight = min(max(size.height, 44), 120)
+            let height = min(max(textView.sizeThatFits(fittingSize).height, 44), 120)
+            if abs(parent.measuredHeight - height) > 0.5 { parent.measuredHeight = height }
         }
     }
 }

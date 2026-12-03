@@ -12,6 +12,9 @@ import SwiftUI
 struct MedicalProfile: Codable, Equatable {
     var name: String = ""
     var dateOfBirth: Date = Date()
+    // False until the user sets a date. Profiles saved before this field existed decode
+    // as set (see init(from:)), since their date may be real.
+    var dateOfBirthSet: Bool = false
     var phoneNumber: String = ""
 
     var addresses: [Address] = []
@@ -20,6 +23,19 @@ struct MedicalProfile: Codable, Equatable {
     var illnesses: [String] = []
 }
 extension MedicalProfile {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        dateOfBirth = try c.decodeIfPresent(Date.self, forKey: .dateOfBirth) ?? Date()
+        dateOfBirthSet = try c.decodeIfPresent(Bool.self, forKey: .dateOfBirthSet)
+            ?? c.contains(.dateOfBirth)
+        phoneNumber = try c.decodeIfPresent(String.self, forKey: .phoneNumber) ?? ""
+        addresses = try c.decodeIfPresent([Address].self, forKey: .addresses) ?? []
+        medications = try c.decodeIfPresent([Medication].self, forKey: .medications) ?? []
+        allergies = try c.decodeIfPresent([String].self, forKey: .allergies) ?? []
+        illnesses = try c.decodeIfPresent([String].self, forKey: .illnesses) ?? []
+    }
+
     /// Where the profile is saved on this device.
     static var savedFileURL: URL {
         FileManager.default
@@ -58,6 +74,10 @@ struct MedicalHistoryView: View {
     
     @Environment(\.dismiss) private var dismiss
     @State private var profile = MedicalProfile()
+    // The profile as it was when the sheet opened: Cancel puts it back (edits autosave).
+    @State private var original: MedicalProfile?
+    // The date picker is showing, but no date counts until the user picks one.
+    @State private var showDatePicker = false
     
     private let cloudStore = NSUbiquitousKeyValueStore.default
     
@@ -68,7 +88,22 @@ struct MedicalHistoryView: View {
                 // MARK: BASIC INFO
                 Section("Basic Information") {
                     TextField("Full Name", text: $profile.name)
-                    DatePicker("Date of Birth", selection: $profile.dateOfBirth, displayedComponents: .date)
+                    // Not filled in until the user picks a date: showing the picker (with
+                    // a placeholder date) doesn't count as entering one.
+                    if profile.dateOfBirthSet || showDatePicker {
+                        DatePicker(selection: dateOfBirthBinding, in: ...Date(), displayedComponents: .date) {
+                            Text(profile.dateOfBirthSet ? "Date of Birth" : "Date of Birth (not set)")
+                        }
+                        // Picking the placeholder date itself doesn't fire the binding.
+                        if !profile.dateOfBirthSet {
+                            Button("Use This Date") { profile.dateOfBirthSet = true }
+                        }
+                    } else {
+                        Button("Add Date of Birth") {
+                            profile.dateOfBirth = Calendar.current.date(byAdding: .year, value: -30, to: Date()) ?? Date()
+                            showDatePicker = true
+                        }
+                    }
                     TextField("Callback Phone Number (e.g. +15185551234)", text: $profile.phoneNumber)
                         .keyboardType(.phonePad)
                         .textContentType(.telephoneNumber)
@@ -123,7 +158,7 @@ struct MedicalHistoryView: View {
                 // MARK: ALLERGIES
                 Section {
                     ForEach(profile.allergies.indices, id: \.self) { i in
-                        TextField("Allergy", text: $profile.allergies[i])
+                        TextField("Allergy", text: safeBinding(\.allergies, i))
                     }
                     .onDelete { indexSet in
                         profile.allergies.remove(atOffsets: indexSet)
@@ -140,7 +175,7 @@ struct MedicalHistoryView: View {
                 // MARK: ILLNESSES
                 Section {
                     ForEach(profile.illnesses.indices, id: \.self) { i in
-                        TextField("Illness", text: $profile.illnesses[i])
+                        TextField("Illness", text: safeBinding(\.illnesses, i))
                     }
                     .onDelete { indexSet in
                         profile.illnesses.remove(atOffsets: indexSet)
@@ -155,21 +190,29 @@ struct MedicalHistoryView: View {
             }
             .navigationTitle("Medical History")
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    EditButton()
+                // Changes save as you type, so the actions are Cancel (undo them) and Done.
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        if let original {
+                            profile = original
+                            saveProfile()
+                        }
+                        dismiss()
+                    }
                 }
-                
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Save") {
+
+                // No EditButton: its "Done" would sit next to this one. Swipe a row to delete.
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
                         saveProfile()
                         dismiss()
                     }
-                    .tint(.blue)
                     .fontWeight(.semibold)
                 }
             }
             .onAppear {
                 loadProfile()
+                if original == nil { original = profile }
             }
             
             // iOS 17 change observer
@@ -184,6 +227,26 @@ struct MedicalHistoryView: View {
     // MARK: - STORAGE HELPERS
     // =====================================================
     
+    // Picking a date is what marks it as entered.
+    private var dateOfBirthBinding: Binding<Date> {
+        Binding(
+            get: { profile.dateOfBirth },
+            set: {
+                profile.dateOfBirth = $0
+                profile.dateOfBirthSet = true
+            }
+        )
+    }
+
+    // A binding to one row that can't crash when the row is deleted while a
+    // TextField still holds the old index (a known SwiftUI hazard with indices).
+    private func safeBinding(_ list: WritableKeyPath<MedicalProfile, [String]>, _ i: Int) -> Binding<String> {
+        Binding(
+            get: { i < profile[keyPath: list].count ? profile[keyPath: list][i] : "" },
+            set: { if i < profile[keyPath: list].count { profile[keyPath: list][i] = $0 } }
+        )
+    }
+
     /// Always save locally (for preview + testing)
     private func localFileURL() -> URL {
         MedicalProfile.savedFileURL
