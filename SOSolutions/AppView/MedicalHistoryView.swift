@@ -87,7 +87,7 @@ struct MedicalHistoryView: View {
                 
                 // MARK: BASIC INFO
                 Section("Basic Information") {
-                    TextField("Full Name", text: $profile.name)
+                    labeledField("Full name", text: $profile.name)
                     // Not filled in until the user picks a date: showing the picker (with
                     // a placeholder date) doesn't count as entering one.
                     if profile.dateOfBirthSet || showDatePicker {
@@ -104,7 +104,7 @@ struct MedicalHistoryView: View {
                             showDatePicker = true
                         }
                     }
-                    TextField("Callback Phone Number (e.g. +15185551234)", text: $profile.phoneNumber)
+                    labeledField("Callback number", text: $profile.phoneNumber, prompt: "e.g. +15185551234")
                         .keyboardType(.phonePad)
                         .textContentType(.telephoneNumber)
                 }
@@ -114,10 +114,10 @@ struct MedicalHistoryView: View {
                 Section {
                     ForEach($profile.addresses) { $address in
                         VStack(alignment: .leading, spacing: 6) {
-                            TextField("Street", text: $address.street)
-                            TextField("City", text: $address.city)
-                            TextField("State", text: $address.state)
-                            TextField("ZIP", text: $address.zip)
+                            labeledField("Street", text: $address.street, prompt: "e.g. 12 Main St, Apt 4", wraps: true)
+                            labeledField("City", text: $address.city)
+                            labeledField("State", text: $address.state)
+                            labeledField("ZIP", text: $address.zip)
                         }
                         .padding(.vertical, 4)
                     }
@@ -137,9 +137,9 @@ struct MedicalHistoryView: View {
                 Section {
                     ForEach($profile.medications) { $med in
                         VStack(alignment: .leading, spacing: 6) {
-                            TextField("Medication Name", text: $med.name)
-                            TextField("Dosage", text: $med.dosage)
-                            TextField("Frequency", text: $med.frequency)
+                            labeledField("Medication", text: $med.name, prompt: "e.g. Warfarin", wraps: true)
+                            labeledField("Dosage", text: $med.dosage)
+                            labeledField("How often", text: $med.frequency)
                         }
                         .padding(.vertical, 4)
                     }
@@ -236,6 +236,24 @@ struct MedicalHistoryView: View {
                 profile.dateOfBirthSet = true
             }
         )
+    }
+
+    // A visible label above each field: placeholders alone vanish once the form is
+    // filled in, leaving values like "12144" with no meaning. `wraps` lets long values
+    // (street, medication) show in full instead of truncating.
+    @ViewBuilder
+    private func labeledField(_ label: String, text: Binding<String>, prompt: String? = nil, wraps: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true) // the field itself is labeled
+            if wraps {
+                TextField(label, text: text, prompt: prompt.map { Text($0) }, axis: .vertical)
+            } else {
+                TextField(label, text: text, prompt: prompt.map { Text($0) })
+            }
+        }
     }
 
     // A binding to one row that can't crash when the row is deleted while a

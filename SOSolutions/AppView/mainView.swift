@@ -29,10 +29,6 @@ struct mainView: View {
     private let customOption = "Custom Number"
     private let customFieldID = "customPhoneNumberField"
     
-    private var allNumberOptions: [String] {
-        phoneNumbers + [customOption]
-    }
-    
     private var isUsingCustomNumber: Bool {
         selectedNumberOption == customOption
     }
@@ -56,30 +52,41 @@ struct mainView: View {
         isUsingCustomNumber && isValidCallNumber && customPhoneNumber != normalizedCallNumber
     }
     
+    private var greeting: String {
+        let first = username.split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty ? "Welcome" : "Hi, \(first)"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Top Bar - Name / Medical History Buttons
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("WELCOME")
-                        .font(.largeTitle)
-                    if !username.isEmpty {
-                        Text(username.uppercased())
-                            .font(.largeTitle)
-                            .fontWeight(.bold)
-                    }
-                }
-                
+                // One line: a greeting that wraps or grows moves the call button.
+                Text(greeting)
+                    .font(.title2.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+
                 Spacer()
-                
+
+                // Not red: red means hang up / cancel elsewhere.
                 Button {
                     showMedicalHistory = true
                 } label: {
-                    Image(systemName: "cross.circle.fill")
-                        .font(.system(size: 64))
-                        .foregroundColor(.red)
+                    VStack(spacing: 2) {
+                        Image(systemName: "cross.case.fill")
+                            .font(.title)
+                        Text("Medical info")
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Color.accentColor)
+                    .frame(minWidth: 44, minHeight: 44)
                 }
-                .accessibilityLabel("Medical history")
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                // Label only: replacing the element (children: .ignore) can drop the
+                // button's double-tap action.
+                .accessibilityLabel("Medical info")
             }
             .padding()
             .overlay(
@@ -121,9 +128,17 @@ struct mainView: View {
                 // Say what YES confirms, or why it can't be pressed yet.
                 Group {
                     if isValidCallNumber {
-                        Text("Call \(normalizedCallNumber)?")
-                            .font(.title2)
-                            .fontWeight(.semibold)
+                        // The number on one line, shrinking if needed: broken mid-digits it
+                        // can be misread just before the user confirms.
+                        VStack(spacing: 2) {
+                            Text("Call")
+                            Text(SecretsHelper.displayFormat(normalizedCallNumber) + "?")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
+                        }
+                        .font(.title2)
+                        .fontWeight(.semibold)
+                        .accessibilityElement(children: .combine)
                     } else {
                         Label("Choose or enter a valid number below.", systemImage: "exclamationmark.triangle.fill")
                             .font(.headline)
@@ -185,63 +200,24 @@ struct mainView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(allNumberOptions, id: \.self) { option in
-                            let isSelected = selectedNumberOption == option
-                            Button {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
-                                    selectedNumberOption = option
-                                }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    if option == customOption {
-                                        Image(systemName: "pencil")
-                                            .font(.footnote.weight(.medium))
-                                    }
-                                    Text(option == customOption ? "Custom" : option)
-                                        .font(.subheadline.weight(.medium))
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .frame(minHeight: 44)
-                                .background(isSelected ? Color.accentColor : Color(.secondarySystemBackground))
-                                .foregroundStyle(isSelected ? Color.white : Color.primary)
-                                .clipShape(Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .stroke(isSelected ? Color.clear : Color.gray.opacity(0.3), lineWidth: 1)
-                                )
+                // Saved numbers scroll; Custom and Contacts always show on their own row
+                // (they used to sit off screen at the end of the scrolling row).
+                if !phoneNumbers.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(phoneNumbers, id: \.self) { option in
+                                numberChip(SecretsHelper.displayFormat(option), icon: nil, option: option)
                             }
-                            .buttonStyle(.plain)
                         }
-
-                        // Contacts picker chip
-                        Button {
-                            showContactPicker = true
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "person.crop.circle")
-                                    .font(.footnote.weight(.medium))
-                                Text("Contacts")
-                                    .font(.subheadline.weight(.medium))
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .frame(minHeight: 44)
-                            .background(Color(.secondarySystemBackground))
-                            .foregroundStyle(Color.accentColor)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule()
-                                    .stroke(Color.accentColor.opacity(0.4), lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal)
                     }
-                    .padding(.horizontal)
                 }
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { otherNumberChips }
+                    VStack(alignment: .leading, spacing: 10) { otherNumberChips }
+                }
+                .padding(.horizontal)
 
                 if isUsingCustomNumber {
                     VStack(alignment: .leading, spacing: 6) {
@@ -282,7 +258,7 @@ struct mainView: View {
                                 .foregroundStyle(.red)
                                 .padding(.horizontal, 4)
                         } else if needsNormalizationPreview {
-                            Text("Will dial: \(normalizedCallNumber)")
+                            Text("Will dial: \(SecretsHelper.displayFormat(normalizedCallNumber))")
                                 .fixedSize(horizontal: false, vertical: true)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -349,6 +325,63 @@ struct mainView: View {
         .sheet(isPresented: $showMedicalHistory, onDismiss: loadUsername) {
             MedicalHistoryView()
         }
+    }
+
+    @ViewBuilder private var otherNumberChips: some View {
+        numberChip("Custom", icon: "pencil", option: customOption)
+
+        Button {
+            showContactPicker = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "person.crop.circle")
+                    .font(.footnote.weight(.medium))
+                Text("Contacts")
+                    .font(.subheadline.weight(.medium))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(Color(.secondarySystemBackground))
+            .foregroundStyle(Color.accentColor)
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(Color.accentColor.opacity(0.4), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func numberChip(_ title: String, icon: String?, option: String) -> some View {
+        let isSelected = selectedNumberOption == option
+        return Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                selectedNumberOption = option
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.footnote.weight(.medium))
+                }
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(isSelected ? Color.accentColor : Color(.secondarySystemBackground))
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(isSelected ? Color.clear : Color.gray.opacity(0.3), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func finishCustomNumber() {

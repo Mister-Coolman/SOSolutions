@@ -15,6 +15,13 @@ struct Message: Identifiable, Equatable {
 struct ChatViewTest: View {
     @Binding var inChat: Bool
     @Binding var callNumber: String
+    /// Text typed during a failed attempt, put back in the message box on Try again.
+    var initialDraft: String = ""
+    /// "Try again" after a failed call, with the current draft: the parent gives this
+    /// screen a new identity.
+    var onRetry: (String) -> Void = { _ in }
+
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @StateObject private var voiceManager = TwilioVoiceManager()
     @StateObject private var locationManager = LocationManager()
@@ -24,7 +31,11 @@ struct ChatViewTest: View {
     // One body line at the current text size (so large text isn't clipped before the
     // first measurement), within the 44...120 the text view allows.
     @State private var composerHeight: CGFloat = min(max(UIFont.preferredFont(forTextStyle: .body).lineHeight + 4, 44), 120)
-    @FocusState private var isComposerFocused: Bool
+    // Bumped to open the keyboard in the composer (e.g. after "Use this suggestion").
+    // Not @FocusState: `.focused` on the UIKit text view doesn't move first responder.
+    @State private var composerFocusRequest = 0
+    // Bumped when the UIKit text view starts editing (`.focused` doesn't see that).
+    @State private var composerEditingTick = 0
 
     // Camera / image analysis
     @State private var image: UIImage?
@@ -50,7 +61,7 @@ struct ChatViewTest: View {
     @State private var dispatcherSpeechTick = 0
 
     // Local simplifier
-    @State private var llm = LLMEvaluator()
+    @State private var llm = LLMEvaluator.shared
     @State private var simplifyingMessageID: UUID?
 
     var body: some View {
@@ -67,13 +78,14 @@ struct ChatViewTest: View {
                 .padding(.horizontal)
                 .padding(.top, 10)
                 .padding(.bottom, 10)
-                .background(.ultraThinMaterial)
+                .background(Color(.systemBackground))
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
         .onAppear {
             guard !hasStartedCall else { return }
             hasStartedCall = true
+            if inputText.isEmpty { inputText = initialDraft }
             startCall()
             // Preload the on-device model in the background so it's ready
             // before the user taps a message to simplify.
@@ -82,6 +94,12 @@ struct ChatViewTest: View {
         .onDisappear {
             silenceTimer?.invalidate()
             silenceTimer = nil
+        }
+        .onChange(of: voiceManager.callFailed) { _, failed in
+            if failed {
+                // Not callStatus: it's updated asynchronously and may still say "Ringing…".
+                announce("The call didn't connect. Try again is at the end of the conversation.")
+            }
         }
         .onChange(of: voiceManager.callEnded) { _, ended in
             // Keep the dispatcher's last words: commit whatever was still a live preview.
@@ -110,11 +128,13 @@ struct ChatViewTest: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: dispatcherSpeechTick)
         .sensoryFeedback(.error, trigger: failedReplyCount) { old, new in new > old }
         .sensoryFeedback(.warning, trigger: voiceManager.callEnded) { old, new in !old && new }
-        .confirmationDialog("End the call?", isPresented: $confirmHangUp, titleVisibility: .visible) {
-            Button("Hang up", role: .destructive) {
+        // An alert, not a confirmationDialog: on iOS 26 the dialog is a popover that drops
+        // its cancel button, leaving only "Hang up".
+        .alert("End the call?", isPresented: $confirmHangUp) {
+            Button("Stay on the call", role: .cancel) {}
+            Button("End call", role: .destructive) {
                 endCall()
             }
-            Button("Stay on the call", role: .cancel) {}
         } message: {
             Text("We'll try to tell the dispatcher you hung up.")
         }
@@ -126,72 +146,34 @@ struct ChatViewTest: View {
 
     private var header: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                Button {
-                    // Ending a 911 call by accident is hard to undo: confirm first.
-                    if voiceManager.callEnded {
-                        endCall()
-                    } else {
-                        confirmHangUp = true
+            // At accessibility text sizes the row is too narrow for the number and status:
+            // buttons on one row, call info full width below.
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        hangUpButton
+                        Spacer()
+                        cameraButton
                     }
-                } label: {
-                    Group {
-                        if isEndingCall {
-                            ProgressView()
-                                .tint(.white)
-                        } else {
-                            Image(systemName: voiceManager.callEnded ? "xmark" : "phone.down.fill")
-                                .font(.system(size: 20, weight: .semibold))
-                        }
-                    }
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(voiceManager.callEnded ? Color.gray : Color.red)
-                    .clipShape(Circle())
+                    callInfo
                 }
-                .disabled(isEndingCall)
-                .accessibilityLabel(voiceManager.callEnded ? "Close" : "Hang up")
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(callNumber.isEmpty ? "Voice call" : callNumber)
-                        .font(.headline)
-                        .lineLimit(1)
-
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(voiceManager.statusColor)
-                            .frame(width: 8, height: 8)
-
-                        Text(statusText)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
+            } else {
+                HStack(spacing: 12) {
+                    hangUpButton
+                    callInfo
+                    Spacer()
+                    cameraButton
                 }
-
-                Spacer()
-
-                Button {
-                    showCamera = true
-                } label: {
-                    Image(systemName: "camera.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 48, height: 48)
-                        .background(Color.accentColor)
-                        .clipShape(Circle())
-                }
-                .disabled(isLoading)
-                .accessibilityLabel("Describe a photo")
-                .accessibilityHint("Takes a photo and suggests a description to send")
             }
 
-            if isRemoteSpeaking || !currentTranscript.isEmpty || isLoading || errorMessage != nil {
+            // No banner for the live transcript: its bubble is right below.
+            if isRemoteSpeaking || isLoading || errorMessage != nil {
                 HStack(spacing: 10) {
                     if isLoading {
                         ProgressView()
                             .controlSize(.small)
                     } else {
-                        Image(systemName: isRemoteSpeaking ? "waveform" : "captions.bubble")
+                        Image(systemName: errorMessage != nil ? "exclamationmark.triangle" : "speaker.wave.2.fill")
                             .foregroundStyle(.secondary)
                     }
 
@@ -199,7 +181,7 @@ struct ChatViewTest: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(12)
                 .background(Color(.secondarySystemGroupedBackground))
@@ -208,12 +190,84 @@ struct ChatViewTest: View {
         }
         .padding()
         .background(Color(.systemBackground))
+        // Past this size the header would leave almost no room for the conversation.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    private var hangUpButton: some View {
+        Button {
+            // Ending a 911 call by accident is hard to undo: confirm first.
+            if voiceManager.callEnded {
+                endCall()
+            } else {
+                confirmHangUp = true
+            }
+        } label: {
+            Group {
+                if isEndingCall {
+                    ProgressView()
+                        .tint(.white)
+                } else {
+                    Image(systemName: voiceManager.callEnded ? "xmark" : "phone.down.fill")
+                        .font(.title3.weight(.semibold))
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge) // stays inside the circle
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(width: 48, height: 48)
+            .background(voiceManager.callEnded ? Color.gray : Color.red)
+            .clipShape(Circle())
+        }
+        .disabled(isEndingCall)
+        .accessibilityLabel(voiceManager.callEnded ? "Close" : "Hang up")
+    }
+
+    private var callInfo: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(callNumber.isEmpty ? "Voice call" : SecretsHelper.displayFormat(callNumber))
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Circle()
+                    .fill(voiceManager.statusColor)
+                    .frame(width: 8, height: 8)
+
+                // The most important fact on the screen: never truncate it.
+                Text(statusText)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var cameraButton: some View {
+        Button {
+            showCamera = true
+        } label: {
+            Image(systemName: "camera.fill")
+                .font(.title3.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(voiceManager.callEnded ? Color.gray : Color.accentColor)
+                .clipShape(Circle())
+        }
+        .disabled(isLoading || voiceManager.callEnded)
+        .accessibilityLabel("Describe a photo")
+        .accessibilityHint("Takes a photo and suggests a description to send")
     }
 
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 12) {
+                    if messages.isEmpty && currentTranscript.isEmpty && !voiceManager.callEnded {
+                        waitingGuidance
+                    }
+
                     ForEach($messages) { $message in
                         messageRow(message: $message)
                     }
@@ -231,14 +285,18 @@ struct ChatViewTest: View {
                                     .multilineTextAlignment(.leading)
 
                                 Text("Listening…")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
                             }
                             .padding(12)
                             .background(Color.accentColor.opacity(0.07))
                             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             Spacer(minLength: 40)
                         }
+                    }
+
+                    if voiceManager.callFailed {
+                        failedCallCard
                     }
 
                     Color.clear
@@ -257,7 +315,68 @@ struct ChatViewTest: View {
             .onChange(of: descriptions.count) { _, _ in
                 scrollToBottom(proxy)
             }
+            .onChange(of: voiceManager.callFailed) { _, _ in
+                scrollToBottom(proxy)
+            }
+            // The keyboard would hide the dispatcher's latest question: scroll once it's up.
+            .onChange(of: composerEditingTick) { _, _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    scrollToBottom(proxy)
+                }
+            }
         }
+    }
+
+    // Instead of a blank screen while the call connects.
+    private var waitingGuidance: some View {
+        VStack(spacing: 12) {
+            Text(voiceManager.callStatus == "Idle" ? "Preparing call…" : voiceManager.callStatus)
+                .font(.title2.weight(.semibold))
+                .multilineTextAlignment(.center)
+            Text("The dispatcher's words will appear here.")
+            Text("You can start typing your message now.")
+        }
+        .font(.body)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+        .padding(.horizontal)
+        .accessibilityElement(children: .combine)
+    }
+
+    // The call never reached the dispatcher: the next step has to be on screen.
+    private var failedCallCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Couldn't connect the call", systemImage: "exclamationmark.triangle.fill")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+
+            Button {
+                onRetry(inputText)
+            } label: {
+                Label("Try again", systemImage: "arrow.clockwise")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Self.retryGreen)
+
+            Text("If text-to-911 works where you are, you can also text 911 from Messages.")
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            // The raw reason (e.g. a Twilio code) is for support, not the headline.
+            Text("Details: \(voiceManager.callStatus)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func messageRow(message: Binding<Message>) -> some View {
@@ -273,10 +392,12 @@ struct ChatViewTest: View {
 
                 if !message.wrappedValue.isUser {
                     Text(message.wrappedValue.showSimple ? "Tap to show original" : "Tap to simplify")
-                        .font(.caption2)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else if message.wrappedValue.sendFailed {
-                    Label("Not delivered. Tap to retry.", systemImage: "exclamationmark.circle")
+                    // Retrying needs a live call.
+                    Label(voiceManager.callEnded ? "Not delivered" : "Not delivered. Tap to retry.",
+                          systemImage: "exclamationmark.circle")
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.9))
                 }
@@ -314,15 +435,20 @@ struct ChatViewTest: View {
 
                 Spacer()
 
-                Button {
-                    currentIndex = (currentIndex + 1) % descriptions.count
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                if descriptions.count > 1 {
+                    Button {
+                        currentIndex = (currentIndex + 1) % descriptions.count
+                    } label: {
+                        Label("\(currentIndex + 1) of \(descriptions.count)", systemImage: "arrow.right")
+                            .labelStyle(.titleAndIcon)
+                            .font(.subheadline)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Next suggestion")
+                    .accessibilityValue("\(currentIndex + 1) of \(descriptions.count)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Next suggestion")
 
                 Button("Dismiss") {
                     descriptions.removeAll()
@@ -331,21 +457,31 @@ struct ChatViewTest: View {
                 .buttonStyle(.plain)
             }
 
-            Button {
-                inputText = descriptions[currentIndex]
-                descriptions.removeAll()
-                isComposerFocused = true
-            } label: {
-                Text(descriptions[currentIndex])
-                    .fixedSize(horizontal: false, vertical: true)
+            // Capped and scrollable: at large text a long suggestion used to push the
+            // header (hang-up, status) and the message box off the screen.
+            ScrollView {
+                // Guarded: a new photo can return fewer suggestions than the old index.
+                Text(descriptions.indices.contains(currentIndex) ? descriptions[currentIndex] : descriptions[0])
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .multilineTextAlignment(.leading)
                     .foregroundStyle(.primary)
                     .padding(12)
-                    .background(Color.orange.opacity(0.14))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .frame(maxHeight: 140)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(Color.orange.opacity(0.14))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            // A button rather than tapping the text: a tap that stops a scroll would
+            // otherwise insert the suggestion.
+            Button {
+                useSuggestion()
+            } label: {
+                Text("Use this")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .accessibilityLabel("Use this suggestion")
         }
         .padding(14)
         .background(Color(.systemBackground))
@@ -353,12 +489,21 @@ struct ChatViewTest: View {
         .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
     }
 
+    private func useSuggestion() {
+        guard descriptions.indices.contains(currentIndex) else { return }
+        inputText = descriptions[currentIndex]
+        descriptions.removeAll()
+        // The composer is disabled once the call is over: don't open a keyboard into it.
+        if !voiceManager.callEnded { composerFocusRequest += 1 }
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let composerNote {
                 Text(composerNote)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             composerRow
         }
@@ -366,6 +511,7 @@ struct ChatViewTest: View {
 
     // Why the user can't send right now, if they can't.
     private var composerNote: String? {
+        if voiceManager.callFailed { return "The call didn't connect." }
         if voiceManager.callEnded { return "The call has ended." }
         if isEndingCall { return "Ending the call…" }
         if !voiceManager.isConnected || !voiceManager.dispatcherConnected {
@@ -376,13 +522,15 @@ struct ChatViewTest: View {
 
     private var composerRow: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            GrowingTextView(text: $inputText, measuredHeight: $composerHeight)
-                .focused($isComposerFocused)
+            GrowingTextView(text: $inputText, measuredHeight: $composerHeight,
+                            focusRequest: composerFocusRequest) {
+                composerEditingTick += 1
+            }
                 .frame(height: composerHeight)
                 .overlay(alignment: .topLeading) {
                     if inputText.isEmpty {
                         Text("Message to dispatcher")
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .padding(.top, 2)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -398,7 +546,8 @@ struct ChatViewTest: View {
                 sendMessage()
             } label: {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.body.weight(.bold))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .background(canSend ? Color.accentColor : Color.gray.opacity(0.35))
@@ -420,9 +569,11 @@ struct ChatViewTest: View {
     }
 
     private var statusText: String {
-        if isRemoteSpeaking {
-            return "Speaking"
+        if voiceManager.callFailed {
+            return "Call didn't connect"
         }
+        // Not replaced by "Speaking": the connection state is what the user checks at a
+        // glance. What's playing goes in the banner.
         return voiceManager.callStatus
     }
 
@@ -434,24 +585,27 @@ struct ChatViewTest: View {
             return "Analyzing photo…"
         }
         if isRemoteSpeaking {
-            return "Audio is playing. You can keep typing without interrupting the call."
-        }
-        if !currentTranscript.isEmpty {
-            return "Live transcript updating…"
+            // Not "your message": the server also sends this for the intro and the goodbye.
+            return "The app is speaking to the dispatcher… You can keep typing."
         }
         return ""
     }
+
+    // Dark green: white text on system green is about 2:1.
+    private static let retryGreen = Color(red: 0.10, green: 0.50, blue: 0.20)
 
     // Dark red: white text on it stays readable (system red is too light for small text).
     private static let failedBubbleColor = Color(red: 0.70, green: 0.11, blue: 0.11)
 
     private func userBubbleColor(for message: Message) -> Color {
-        guard message.isUser else { return Color(.secondarySystemBackground) }
+        // Grouped variant: plain secondarySystemBackground is the same grey as the
+        // screen in light mode, which made dispatcher bubbles invisible.
+        guard message.isUser else { return Color(.secondarySystemGroupedBackground) }
         return message.sendFailed ? Self.failedBubbleColor : Color.accentColor
     }
 
     private func bubbleIsActionable(_ message: Message) -> Bool {
-        !message.isUser || message.sendFailed
+        !message.isUser || (message.sendFailed && !voiceManager.callEnded)
     }
 
     private func bubbleTapped(_ message: Binding<Message>) {
@@ -466,16 +620,25 @@ struct ChatViewTest: View {
 
     private func bubbleAccessibilityLabel(_ message: Message) -> String {
         if message.isUser {
-            return "You: \(message.text)" + (message.sendFailed ? ". Not delivered." : "")
+            return spoken("You: \(message.text)", message.sendFailed ? "Not delivered." : nil)
         }
         if message.showSimple && message.simpleText == Self.simplifyingText {
-            return "Dispatcher: \(message.text). Simplifying."
+            return spoken("Dispatcher: \(message.text)", "Simplifying.")
         }
         if message.showSimple && message.simpleText == Self.simplifyFailedText {
-            return "Dispatcher: \(message.text). Couldn't simplify."
+            return spoken("Dispatcher: \(message.text)", "Couldn't simplify.")
         }
         let shown = shownWords(for: message)
-        return "Dispatcher: \(shown)" + (shown != message.text ? ". Simplified." : "")
+        return spoken("Dispatcher: \(shown)", shown != message.text ? "Simplified." : nil)
+    }
+
+    // "text" + "suffix" as sentences, without "?." or "..": end the text with a period
+    // only if it has no closing punctuation already.
+    private func spoken(_ text: String, _ suffix: String?) -> String {
+        guard let suffix else { return text }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ended = trimmed.last.map { ".?!…".contains($0) } ?? true
+        return (ended ? trimmed : trimmed + ".") + " " + suffix
     }
 
     // The words a bubble stands for: the simplified version when it's shown and
@@ -490,7 +653,7 @@ struct ChatViewTest: View {
 
     private func bubbleAccessibilityHint(_ message: Message) -> String {
         if message.isUser {
-            return message.sendFailed ? "Sends it again" : ""
+            return message.sendFailed && !voiceManager.callEnded ? "Sends it again" : ""
         }
         if message.simpleText == Self.simplifyFailedText { return "Tries to simplify again" }
         return message.showSimple ? "Shows the original" : "Simplifies the wording"
@@ -515,7 +678,7 @@ struct ChatViewTest: View {
         guard !messages[index].sendFailed else { return }
         messages[index].sendFailed = true
         let words = messages[index].text.split(separator: " ").prefix(6).joined(separator: " ")
-        announce("Not delivered: \(words). Double-tap the message to send it again.")
+        announce("Not delivered: \(words)." + (voiceManager.callEnded ? "" : " Double-tap the message to send it again."))
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
@@ -742,6 +905,7 @@ struct ChatViewTest: View {
         isLoading = true
         errorMessage = nil
         descriptions = []
+        currentIndex = 0
 
         do {
             descriptions = try await FireworksService.analyzeImage(uiImage)
@@ -811,6 +975,9 @@ struct ChatViewTest: View {
 private struct GrowingTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var measuredHeight: CGFloat
+    /// A change to this asks the text view to become first responder.
+    var focusRequest: Int = 0
+    var onBeginEditing: () -> Void = {}
 
     func makeUIView(context: Context) -> UITextView {
         let textView = UITextView()
@@ -828,6 +995,11 @@ private struct GrowingTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if focusRequest != context.coordinator.lastFocusRequest {
+            context.coordinator.lastFocusRequest = focusRequest
+            DispatchQueue.main.async { uiView.becomeFirstResponder() }
+        }
         if uiView.text != text {
             uiView.text = text
         }
@@ -846,10 +1018,16 @@ private struct GrowingTextView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
-        let parent: GrowingTextView
+        var parent: GrowingTextView
+        var lastFocusRequest: Int
 
         init(_ parent: GrowingTextView) {
             self.parent = parent
+            self.lastFocusRequest = parent.focusRequest
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            parent.onBeginEditing()
         }
 
         func textViewDidChange(_ textView: UITextView) {

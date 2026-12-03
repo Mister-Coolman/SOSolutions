@@ -15,10 +15,10 @@ file current: update it in any PR that changes structure.
 | [`SOSolutions/AppView/MedicalHistoryView.swift`](../SOSolutions/AppView/MedicalHistoryView.swift) | `MedicalProfile` model + editor; `MedicalProfile.loadSaved()` reads `medicalProfile.json` |
 | [`SOSolutions/AppView/ContactPickerView.swift`](../SOSolutions/AppView/ContactPickerView.swift) | System contact picker wrapper |
 | [`SOSolutions/Chat/ChatViewTest.swift`](../SOSolutions/Chat/ChatViewTest.swift) | **The call screen** (despite the name): messages, live transcript, composer, simplify, photo suggestions, hang-up |
-| [`SOSolutions/Chat/VoIPView.swift`](../SOSolutions/Chat/VoIPView.swift) | `TwilioVoiceManager`: token, Twilio Voice SDK call, `/app` WebSocket, server POSTs, call state (`callEnded`, `dispatcherConnected`) |
+| [`SOSolutions/Chat/VoIPView.swift`](../SOSolutions/Chat/VoIPView.swift) | `TwilioVoiceManager`: token, Twilio Voice SDK call, `/app` WebSocket, server POSTs, call state (`callEnded`, `dispatcherConnected`, `callFailed`) |
 | [`SOSolutions/Chat/LocationManager.swift`](../SOSolutions/Chat/LocationManager.swift) | One-shot location → address string (empty when unavailable) |
 | [`SOSolutions/Camera Testing/`](../SOSolutions/Camera%20Testing/) | **Production code** despite the folder name: `CameraPicker` and `FireworksService` (photo → 3 suggestions via the server) |
-| [`SOSolutions/LLMEvaluator.swift`](../SOSolutions/LLMEvaluator.swift) | On-device simplifier (MLX, `LLMRegistry.qwen2_5_1_5b`, downloaded on first use) |
+| [`SOSolutions/LLMEvaluator.swift`](../SOSolutions/LLMEvaluator.swift) | On-device simplifier (MLX, `LLMRegistry.qwen2_5_1_5b`, downloaded on first use); one `LLMEvaluator.shared` so a retried call screen doesn't load a second copy |
 | [`SOSolutions/AppAttestManager.swift`](../SOSolutions/AppAttestManager.swift) | App Attest key + 4-hour bearer token for server requests |
 | [`SOSolutions/SecretsHelper.swift`](../SOSolutions/SecretsHelper.swift) | Config from xcconfig/Info.plist (`SERVER_BASE_URL`, `APP_API_KEY`, `PHONE_NUMBERS`), E.164 normalization, `serverRequest(url:)` (adds auth headers) |
 | `SOSolutions/Info.plist`, `*.entitlements` | Usage descriptions live mostly in build settings (`INFOPLIST_KEY_*`); App Attest is in Release (`production`) but not Debug (see Sharp edges) |
@@ -44,6 +44,7 @@ WS messages ─► handleWebSocketMessage:
   call-ending   ─► hangUp()
 Composer ─► deliver() ─► speak() ─► POST /speak  (409/fail → bubble marked "Not delivered", tap to retry)
 Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "call-ending" (45 s fallback) ─► callEnded ─► leave screen
+Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps the draft, bumps callAttempt ─► .id() rebuilds ChatViewTest ─► startCall()
 ```
 
 ## State that matters (`TwilioVoiceManager`)
@@ -53,6 +54,7 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
 | `isConnected` | The app's own Twilio leg is up (not the dispatcher) |
 | `dispatcherConnected` | Dispatcher answered: `call-status in-progress`, `participant-join callee-*`, `registered.calleeJoined`, or first transcript. Gates Send. |
 | `callEnded` | Call is over for any reason; the call screen closes on it only after a user hang-up |
+| `callFailed` | Call ended before the dispatcher answered and not by the user's hang-up (set in `hangUp()` when `!isEnding && !dispatcherConnected`). The call screen shows "Couldn't connect" with Try again; `rootView` bumps `callAttempt`, and `.id(callAttempt)` rebuilds `ChatViewTest` with a fresh manager that dials again |
 | `currentSessionId` | Cleared by `hangUp()`; async callbacks compare against it so stale ones are ignored |
 
 ## Tests and verification
@@ -118,6 +120,27 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
   by `dispatcherConnected` so a late Twilio event can't overwrite "Connected to dispatcher".
   A failure before the call starts (token, setup, no number) goes through `failBeforeCall`,
   which ends the call so the screen shows the error and a Close button.
+- **iOS 26 dialogs and colors.** `confirmationDialog` renders as a popover and drops its
+  `.cancel` button, so the hang-up confirmation is an `.alert`. In light mode
+  `secondarySystemBackground` is the same grey as the `systemGroupedBackground` screen; use
+  `secondarySystemGroupedBackground` for cards and dispatcher bubbles on it.
+- **Very large text on the call screen.** The header switches to a stacked layout when
+  `dynamicTypeSize.isAccessibilitySize` and is capped at `.accessibility2`; the photo
+  suggestion is a scroll view capped at 140 pt. Anything placed outside the message list's
+  `ScrollView` must have a height cap, or it can push hang-up and the message box off screen.
+- **One on-device model for the app.** `LLMEvaluator.shared` is used by every call screen;
+  concurrent `load()` calls share one in-flight load. A `generate()` that hangs leaves
+  `running` true, and simplify then does nothing until the app is relaunched.
+- **Status vs activity on the call screen.** The status line is always the connection state
+  (`callStatus`); what's happening (the app reading the user's reply aloud, a photo being
+  analyzed, an error) goes in the banner. The server's `speaking` event means the app's
+  speech is playing into the call (the intro, a reply, or the goodbye), never the dispatcher
+  talking, so the banner doesn't say which. After the call ends, failed replies say "Not
+  delivered" with no retry and aren't buttons.
+- **Home screen numbers:** saved numbers scroll in one row; Custom and Contacts sit on their
+  own row so they're always visible.
+- **Phone numbers:** dial with E.164 (`SecretsHelper.normalizeToE164`), show with
+  `SecretsHelper.displayFormat` ("+1 (518) 555-1234"; non-NANP numbers unchanged).
 - **Medical profile:** edits autosave; Cancel restores the profile as it was when the sheet
   opened. `dateOfBirthSet` is false until the user picks a date in the picker (showing it
   with a placeholder date doesn't count; older saved files decode as
