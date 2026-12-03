@@ -106,6 +106,17 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
   (`announceDispatcher`, `announce`), and so is a reply that wasn't delivered (`markFailed`).
   Bubbles also offer a "Copy" action. Icon-only buttons
   need an `accessibilityLabel`. Keep these when changing the chat UI.
+- **Haptics are alerts.** Deaf users notice vibration, not sound: the call screen vibrates
+  when the dispatcher answers, on new dispatcher speech (`dispatcherSpeechTick`), when a reply
+  fails, and when the call ends (`.sensoryFeedback` on `ChatViewTest`). Hang-up asks for
+  confirmation while the call is live.
+- **Call status text is user-facing.** `TwilioVoiceManager.updateStatus` strings show in the
+  header; keep them plain ("Calling…", "Ringing…", "Connected to dispatcher"). Pre-answer
+  events (conference start, app leg connect/reconnect) must not overwrite "Connected to
+  dispatcher" or show green.
+- **Medical profile:** edits autosave; Cancel restores the profile as it was when the sheet
+  opened. `dateOfBirthSet` is false until the user sets a date (older saved files decode as
+  set). Allergy/illness rows use `safeBinding` so deleting a row can't index out of range.
 - **Contact picker + "Custom" chip:** switching to Custom clears the number field, so a
   contact picked from another chip, or the custom number of the call just left, goes through
   `pendingCustomNumber` (`mainView`).

@@ -53,7 +53,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
     // MARK: - Token Fetch
     func fetchToken(completion: (() -> Void)? = nil) {
-        updateStatus("Fetching token…", color: .orange)
+        updateStatus("Preparing call…", color: .orange)
         callCancelled = false
         authorizeThenRequestToken(completion: completion, retryOnUnauthorized: true)
     }
@@ -69,12 +69,12 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     private func requestToken(completion: (() -> Void)?, retryOnUnauthorized: Bool) {
 
         guard let components = URLComponents(string: tokenEndpoint) else {
-            updateStatus("Invalid token URL", color: .red)
+            updateStatus("Couldn't start the call (setup problem)", color: .red)
             return
         }
 
         guard let url = components.url else {
-            updateStatus("Invalid token request", color: .red)
+            updateStatus("Couldn't start the call (setup problem)", color: .red)
             return
         }
 
@@ -82,7 +82,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             guard let self else { return }
 
             if let error {
-                self.updateStatus("Token fetch failed: \(error.localizedDescription)", color: .red)
+                self.updateStatus("Couldn't start the call. Check your internet connection.", color: .red)
                 return
             }
 
@@ -100,13 +100,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                 let token = json["token"] as? String
             else {
-                self.updateStatus("Bad token response", color: .red)
+                self.updateStatus("Couldn't start the call (setup problem)", color: .red)
                 return
             }
 
             self.accessToken = token
             self.identity = json["identity"] as? String
-            self.updateStatus("Ready", color: .green)
+            self.updateStatus("Connecting…", color: .orange)
 
             DispatchQueue.main.async {
                 guard !self.callCancelled else { return }
@@ -122,13 +122,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     // 3) ask server to start PSTN leg into same conference
     func makeCall(to number: String) {
         guard let token = accessToken else {
-            updateStatus("No token", color: .red)
+            updateStatus("Couldn't start the call (setup problem)", color: .red)
             return
         }
 
         let trimmed = number.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            updateStatus("No phone number", color: .red)
+            updateStatus("No number to call", color: .red)
             return
         }
 
@@ -149,7 +149,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             ]
         }
 
-        updateStatus("Joining conference…", color: .orange)
+        updateStatus("Connecting…", color: .orange)
         activeCall = TwilioVoiceSDK.connect(options: connectOptions, delegate: self)
     }
 
@@ -288,7 +288,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             DispatchQueue.main.async {
                 guard let self, self.currentSessionId == sessionId else { return }
                 self.calleeCallSid = json?["calleeCallSid"] as? String
-                self.updateStatus("Dialing remote party…", color: .orange)
+                self.updateStatus("Calling…", color: .orange)
             }
         }
     }
@@ -380,7 +380,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 // answer/join event was missed.
                 if !transcript.isEmpty, !self.dispatcherConnected, !self.callEnded {
                     self.dispatcherConnected = true
-                    self.updateStatus("Call connected", color: .green)
+                    self.updateStatus("Connected to dispatcher", color: .green)
                 }
                 self.onTranscriptionUpdate?(transcript, isFinal)
             }
@@ -410,10 +410,10 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 if let callee = self.calleeCallSid, let callSid, callSid != callee { return }
                 switch status {
                 case "ringing":
-                    self.updateStatus("Remote party ringing…", color: .orange)
+                    self.updateStatus("Ringing…", color: .orange)
                 case "in-progress":
                     self.dispatcherConnected = true
-                    self.updateStatus("Call connected", color: .green)
+                    self.updateStatus("Connected to dispatcher", color: .green)
                 case "completed":
                     self.hangUp(status: self.isEnding ? "Call ended" : "Dispatcher hung up")
                 case "busy":
@@ -433,15 +433,16 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
            let event = json["event"] as? String {
             DispatchQueue.main.async {
                 guard !self.callEnded else { return }
-                if event == "conference-start" {
-                    self.updateStatus("Conference active", color: .green)
+                // Not answered yet: don't show green (or overwrite "Connected") here.
+                if event == "conference-start", !self.dispatcherConnected {
+                    self.updateStatus("Calling…", color: .orange)
                 }
                 // Backup signal that the dispatcher answered, in case the call-status message was missed.
                 if event == "participant-join",
                    (json["participantLabel"] as? String)?.hasPrefix("callee-") == true,
                    !self.dispatcherConnected {
                     self.dispatcherConnected = true
-                    self.updateStatus("Call connected", color: .green)
+                    self.updateStatus("Connected to dispatcher", color: .green)
                 }
             }
         }
@@ -456,10 +457,10 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 // On a reconnect, pick up an answer we missed while the socket was down.
                 if calleeJoined && !self.dispatcherConnected {
                     self.dispatcherConnected = true
-                    self.updateStatus("Call connected", color: .green)
+                    self.updateStatus("Connected to dispatcher", color: .green)
                 } else if !self.isConnected {
                     // Don't overwrite a live call's status when the socket merely reconnects.
-                    self.updateStatus("Session ready", color: .green)
+                    self.updateStatus("Connecting…", color: .orange)
                 }
             }
         }
@@ -507,7 +508,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     // MARK: - CallDelegate
     func callDidStartRinging(call: Call) {
         DispatchQueue.main.async {
-            self.updateStatus("Connecting app audio…", color: .orange)
+            self.updateStatus("Connecting…", color: .orange)
         }
     }
 
@@ -516,7 +517,10 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         activeCall = call
         isConnected = true
         reconnectAttempt = 0
-        updateStatus("App joined conference", color: .green)
+        // Also runs after a reconnect: keep "Connected to dispatcher" if they've answered.
+        if !dispatcherConnected {
+            updateStatus("Calling…", color: .orange)
+        }
         startPSTNLegIfNeeded()
     }
 
@@ -525,7 +529,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         // hangUp() already set the final status if we ended the call ourselves.
         guard !callEnded else { return }
         // We didn't end it, so the conference ended because the dispatcher left.
-        hangUp(status: error != nil ? "Disconnected (error)" : "Dispatcher hung up")
+        hangUp(status: error != nil ? "Call dropped" : "Dispatcher hung up")
     }
 
     func callDidFailToConnect(call: Call, error: Error) {
