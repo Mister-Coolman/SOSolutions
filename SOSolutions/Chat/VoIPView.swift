@@ -69,12 +69,12 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     private func requestToken(completion: (() -> Void)?, retryOnUnauthorized: Bool) {
 
         guard let components = URLComponents(string: tokenEndpoint) else {
-            updateStatus("Couldn't start the call (setup problem)", color: .red)
+            failBeforeCall("Couldn't start the call (setup problem)")
             return
         }
 
         guard let url = components.url else {
-            updateStatus("Couldn't start the call (setup problem)", color: .red)
+            failBeforeCall("Couldn't start the call (setup problem)")
             return
         }
 
@@ -82,7 +82,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             guard let self else { return }
 
             if let error {
-                self.updateStatus("Couldn't start the call. Check your internet connection.", color: .red)
+                self.failBeforeCall("Couldn't start the call. Check your internet connection.")
                 return
             }
 
@@ -100,7 +100,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                 let token = json["token"] as? String
             else {
-                self.updateStatus("Couldn't start the call (setup problem)", color: .red)
+                self.failBeforeCall("Couldn't start the call (setup problem)")
                 return
             }
 
@@ -122,13 +122,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     // 3) ask server to start PSTN leg into same conference
     func makeCall(to number: String) {
         guard let token = accessToken else {
-            updateStatus("Couldn't start the call (setup problem)", color: .red)
+            failBeforeCall("Couldn't start the call (setup problem)")
             return
         }
 
         let trimmed = number.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            updateStatus("No number to call", color: .red)
+            failBeforeCall("No number to call")
             return
         }
 
@@ -151,6 +151,15 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
         updateStatus("Connecting…", color: .orange)
         activeCall = TwilioVoiceSDK.connect(options: connectOptions, delegate: self)
+    }
+
+    // The call couldn't start: end it (so the screen offers Close) and show why in red.
+    private func failBeforeCall(_ text: String) {
+        DispatchQueue.main.async {
+            guard !self.callEnded else { return }
+            self.hangUp(status: text)
+            self.updateStatus(text, color: .red)
+        }
     }
 
     // MARK: - Hang Up
@@ -288,7 +297,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             DispatchQueue.main.async {
                 guard let self, self.currentSessionId == sessionId else { return }
                 self.calleeCallSid = json?["calleeCallSid"] as? String
-                self.updateStatus("Calling…", color: .orange)
+                if !self.dispatcherConnected {
+                    self.updateStatus("Calling…", color: .orange)
+                }
             }
         }
     }
@@ -410,7 +421,10 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 if let callee = self.calleeCallSid, let callSid, callSid != callee { return }
                 switch status {
                 case "ringing":
-                    self.updateStatus("Ringing…", color: .orange)
+                    // Twilio callbacks can arrive late: don't undo "Connected".
+                    if !self.dispatcherConnected {
+                        self.updateStatus("Ringing…", color: .orange)
+                    }
                 case "in-progress":
                     self.dispatcherConnected = true
                     self.updateStatus("Connected to dispatcher", color: .green)
@@ -517,7 +531,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         activeCall = call
         isConnected = true
         reconnectAttempt = 0
-        // Also runs after a reconnect: keep "Connected to dispatcher" if they've answered.
+        // Guarded in case it ever runs after the dispatcher answered.
         if !dispatcherConnected {
             updateStatus("Calling…", color: .orange)
         }

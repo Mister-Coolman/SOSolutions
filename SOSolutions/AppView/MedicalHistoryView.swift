@@ -193,8 +193,8 @@ struct MedicalHistoryView: View {
                     }
                 }
 
-                ToolbarItemGroup(placement: .confirmationAction) {
-                    EditButton()
+                // No EditButton: its "Done" would sit next to this one. Swipe a row to delete.
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         saveProfile()
                         dismiss()
@@ -219,7 +219,6 @@ struct MedicalHistoryView: View {
     // MARK: - STORAGE HELPERS
     // =====================================================
     
-    /// Always save locally (for preview + testing)
     // A binding to one row that can't crash when the row is deleted while a
     // TextField still holds the old index (a known SwiftUI hazard with indices).
     private func safeBinding(_ list: WritableKeyPath<MedicalProfile, [String]>, _ i: Int) -> Binding<String> {
@@ -229,6 +228,7 @@ struct MedicalHistoryView: View {
         )
     }
 
+    /// Always save locally (for preview + testing)
     private func localFileURL() -> URL {
         MedicalProfile.savedFileURL
     }

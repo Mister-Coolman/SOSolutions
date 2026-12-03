@@ -105,12 +105,14 @@ struct mainView: View {
                             .resizable()
                             .scaledToFit()
                             .foregroundStyle(Color.white)
-                            .padding(70)
+                            .scaleEffect(0.55) // icon stays in proportion at any size
                     }
                     .frame(maxWidth: 320, maxHeight: 320)
                     .aspectRatio(1, contentMode: .fit)
                     .padding(.horizontal, 24)
             }
+            // Sized before the Spacers, so it gets up to 320 pt rather than a third of the gap.
+            .layoutPriority(1)
             .accessibilityLabel("Call")
             .accessibilityHint("Asks you to confirm before calling")
             
@@ -242,33 +244,33 @@ struct mainView: View {
 
                 if isUsingCustomNumber {
                     VStack(alignment: .leading, spacing: 6) {
-                        TextField("e.g. +15185551234", text: $customPhoneNumber)
-                            .id(customFieldID)
-                            .keyboardType(.phonePad)
-                            .textContentType(.telephoneNumber)
-                            .font(.title3)
-                            .padding(.leading, 16)
-                            .padding(.trailing, isCustomNumberFocused ? 76 : 16) // room for Done
-                            .padding(.vertical, 14)
-                            .background(Color(.secondarySystemBackground))
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(
-                                        !customPhoneNumber.isEmpty && !isValidCallNumber
-                                            ? Color.red.opacity(0.6)
-                                            : Color.gray.opacity(0.2),
-                                        lineWidth: 1
-                                    )
-                            )
-                            .focused($isCustomNumberFocused)
-                        // The number pad has no return key. A keyboard toolbar may not show
-                        // here (no NavigationStack), so Done sits in the field instead.
-                        .overlay(alignment: .trailing) {
+                        // The number pad has no return key, and a keyboard toolbar may not show
+                        // here (no NavigationStack), so Done sits beside the field.
+                        HStack(spacing: 12) {
+                            TextField("e.g. +15185551234", text: $customPhoneNumber)
+                                .id(customFieldID)
+                                .keyboardType(.phonePad)
+                                .textContentType(.telephoneNumber)
+                                .font(.title3)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                                .background(Color(.secondarySystemBackground))
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(
+                                            !customPhoneNumber.isEmpty && !isValidCallNumber
+                                                ? Color.red.opacity(0.6)
+                                                : Color.gray.opacity(0.2),
+                                            lineWidth: 1
+                                        )
+                                )
+                                .focused($isCustomNumberFocused)
+
                             if isCustomNumberFocused {
                                 Button("Done") { finishCustomNumber() }
                                     .fontWeight(.semibold)
-                                    .padding(.trailing, 12)
+                                    .frame(minHeight: 44)
                             }
                         }
 

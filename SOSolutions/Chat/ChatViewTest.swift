@@ -21,7 +21,9 @@ struct ChatViewTest: View {
 
     @State private var messages: [Message] = []
     @State private var inputText: String = ""
-    @State private var composerHeight: CGFloat = 44
+    // One body line at the current text size (so large text isn't clipped before the
+    // first measurement), within the 44...120 the text view allows.
+    @State private var composerHeight: CGFloat = min(max(UIFont.preferredFont(forTextStyle: .body).lineHeight + 4, 44), 120)
     @FocusState private var isComposerFocused: Bool
 
     // Camera / image analysis
@@ -41,7 +43,6 @@ struct ChatViewTest: View {
 
     // Speaking state from VoIP manager
     @State private var isRemoteSpeaking = false
-    @State private var isStartingCall = false
     @State private var hasStartedCall = false
     @State private var isEndingCall = false
     @State private var confirmHangUp = false
@@ -109,13 +110,13 @@ struct ChatViewTest: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: dispatcherSpeechTick)
         .sensoryFeedback(.error, trigger: failedReplyCount) { old, new in new > old }
         .sensoryFeedback(.warning, trigger: voiceManager.callEnded) { old, new in !old && new }
-        .confirmationDialog("End the 911 call?", isPresented: $confirmHangUp, titleVisibility: .visible) {
+        .confirmationDialog("End the call?", isPresented: $confirmHangUp, titleVisibility: .visible) {
             Button("Hang up", role: .destructive) {
                 endCall()
             }
             Button("Stay on the call", role: .cancel) {}
         } message: {
-            Text("The dispatcher will be told you hung up.")
+            Text("We'll try to tell the dispatcher you hung up.")
         }
     }
 
@@ -419,9 +420,6 @@ struct ChatViewTest: View {
     }
 
     private var statusText: String {
-        if isStartingCall && !voiceManager.isConnected {
-            return "Starting call…"
-        }
         if isRemoteSpeaking {
             return "Speaking"
         }
@@ -527,7 +525,6 @@ struct ChatViewTest: View {
 
     // MARK: - Start Call
     private func startCall() {
-        isStartingCall = true
 
         voiceManager.onTranscriptionUpdate = { text, isFinal in
             DispatchQueue.main.async {
@@ -575,7 +572,6 @@ struct ChatViewTest: View {
         }
 
         voiceManager.fetchToken {
-            isStartingCall = false
             voiceManager.makeCall(to: callNumber)
         }
     }
@@ -817,8 +813,8 @@ private struct GrowingTextView: UIViewRepresentable {
             // Before the first layout the width is 0 and every line wraps: skip it.
             guard uiView.bounds.width > 0 else { return }
             let fittingSize = CGSize(width: uiView.bounds.width, height: .greatestFiniteMagnitude)
-            let size = uiView.sizeThatFits(fittingSize)
-            measuredHeight = min(max(size.height, 44), 120)
+            let height = min(max(uiView.sizeThatFits(fittingSize).height, 44), 120)
+            if abs(measuredHeight - height) > 0.5 { measuredHeight = height }
         }
     }
 
@@ -836,8 +832,8 @@ private struct GrowingTextView: UIViewRepresentable {
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text
             let fittingSize = CGSize(width: textView.bounds.width, height: .greatestFiniteMagnitude)
-            let size = textView.sizeThatFits(fittingSize)
-            parent.measuredHeight = min(max(size.height, 44), 120)
+            let height = min(max(textView.sizeThatFits(fittingSize).height, 44), 120)
+            if abs(parent.measuredHeight - height) > 0.5 { parent.measuredHeight = height }
         }
     }
 }

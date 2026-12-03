@@ -112,8 +112,10 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
   confirmation while the call is live.
 - **Call status text is user-facing.** `TwilioVoiceManager.updateStatus` strings show in the
   header; keep them plain ("Calling…", "Ringing…", "Connected to dispatcher"). Pre-answer
-  events (conference start, app leg connect/reconnect) must not overwrite "Connected to
-  dispatcher" or show green.
+  statuses (start-session reply, `ringing`, conference start, app leg connect) are guarded
+  by `dispatcherConnected` so a late Twilio event can't overwrite "Connected to dispatcher".
+  A failure before the call starts (token, setup, no number) goes through `failBeforeCall`,
+  which ends the call so the screen shows the error and a Close button.
 - **Medical profile:** edits autosave; Cancel restores the profile as it was when the sheet
   opened. `dateOfBirthSet` is false until the user sets a date (older saved files decode as
   set). Allergy/illness rows use `safeBinding` so deleting a row can't index out of range.
