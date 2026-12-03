@@ -16,7 +16,7 @@ file current: update it in any PR that changes structure.
 | [`SOSolutions/AppView/ContactPickerView.swift`](../SOSolutions/AppView/ContactPickerView.swift) | System contact picker wrapper |
 | [`SOSolutions/Chat/ChatViewTest.swift`](../SOSolutions/Chat/ChatViewTest.swift) | **The call screen** (despite the name): messages, live transcript, composer, simplify, photo suggestions, hang-up |
 | [`SOSolutions/Chat/VoIPView.swift`](../SOSolutions/Chat/VoIPView.swift) | `TwilioVoiceManager`: token, Twilio Voice SDK call, `/app` WebSocket, server POSTs, call state (`callEnded`, `dispatcherConnected`, `callFailed`) |
-| [`SOSolutions/Chat/LocationManager.swift`](../SOSolutions/Chat/LocationManager.swift) | One-shot location → address string (empty when unavailable) |
+| [`SOSolutions/Chat/LocationManager.swift`](../SOSolutions/Chat/LocationManager.swift) | Best-accuracy fix within ~3.5 s, reverse-geocoded into a `LocationFix` (address, landmark, coordinates, accuracy; `spoken` for the dispatcher, `short` for the screen) |
 | [`SOSolutions/Camera Testing/`](../SOSolutions/Camera%20Testing/) | **Production code** despite the folder name: `CameraPicker` and `FireworksService` (photo → 3 suggestions via the server) |
 | [`SOSolutions/LLMEvaluator.swift`](../SOSolutions/LLMEvaluator.swift) | On-device simplifier (MLX, `LLMRegistry.qwen2_5_1_5b`, downloaded on first use); one `LLMEvaluator.shared` so a retried call screen doesn't load a second copy |
 | [`SOSolutions/AppAttestManager.swift`](../SOSolutions/AppAttestManager.swift) | App Attest key + 4-hour bearer token for server requests |
@@ -33,7 +33,7 @@ Packages (Swift Package Manager): `twilio-voice-ios` (product `TwilioVoice`) and
 
 ```text
 mainView (confirm) ─► rootView.inChat = true ─► ChatViewTest.onAppear ─► startCall()
-  ├─ MedicalProfile.loadSaved() → callback number; LocationManager → address
+  ├─ MedicalProfile.loadSaved() → callback number; LocationManager → LocationFix (dispatcher dial waits ≤ 5 s for it)
   └─ TwilioVoiceManager.fetchToken()  (AppAttest authorize → GET /token)
        └─ makeCall(to:): WS /app?sessionId + "register"; TwilioVoiceSDK.connect(sessionId)
             └─ callDidConnect → POST /start-session (dial dispatcher)
@@ -66,6 +66,16 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
 - Compiling and running need Xcode on a Mac. Calls, camera and App Attest need a real device.
 
 ## Sharp edges
+
+- **Location reaches the dispatcher by voice.** There is no per-call emergency location in
+  Twilio (an E911 address is registered on the calling number, and changing it takes ~30
+  min), so the location goes in the spoken intro (`/start-session`'s `location`, inside
+  "They are located at … .") and as messages. `TwilioVoiceManager` holds the dispatcher dial
+  until the location is final or 5 s after it was requested; coordinates go out if the
+  address isn't ready, and a location that misses the intro is sent as a message once the
+  dispatcher answers. "Send my location" takes a fresh fix; "Send home address" appears only
+  when there's no current fix, and says it isn't the current location. Never substitute the
+  home address silently: a wrong location is worse than none.
 
 - **Cloud sessions can't build.** Linux VM, no Swift. Changes from the cloud are unverified
   until someone builds on a Mac.

@@ -45,7 +45,16 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     private var identity: String?
 
     var introCallerNumber: String = ""
-    var introLocation: String = ""
+    // The location for the dispatcher's intro. The dispatcher is dialed (and the intro
+    // fixed) once it's final or `locationWait` after it was first asked for, whichever is
+    // first; `introLocationSent` then says what actually went out.
+    private(set) var introLocation: String = ""
+    private var introLocationFinal = false
+    private var locationRequestedAt: Date?
+    private let locationWait: TimeInterval = 5
+    private var pstnRequested = false
+    private var pstnWaitWork: DispatchWorkItem?
+    @Published private(set) var introLocationSent: String?
 
     // MARK: - Server configuration
     private let serverBase = SecretsHelper.getServerBaseURL()
@@ -139,6 +148,10 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         currentSessionId = sessionId
         pendingPhoneNumber = trimmed
         calleeCallSid = nil
+        pstnRequested = false
+        pstnWaitWork?.cancel()
+        pstnWaitWork = nil
+        introLocationSent = nil
         reconnectAttempt = 0
         isEnding = false
         callEnded = false
@@ -186,6 +199,8 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         callCancelled = true
         hangUpTimeout?.cancel()
         hangUpTimeout = nil
+        pstnWaitWork?.cancel() // never dial the dispatcher for a call that's over
+        pstnWaitWork = nil
         if !callEnded && (failed ?? (!isEnding && !dispatcherConnected)) {
             callFailed = true
         }
@@ -290,13 +305,52 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     }
 
     // MARK: - Start PSTN leg after app leg connects
+    /// The location is being looked up: the dispatcher isn't dialed until it's final or
+    /// `locationWait` has passed (an intro without a location can't be fixed later).
+    func locationRequested() {
+        if locationRequestedAt == nil { locationRequestedAt = Date() }
+    }
+
+    /// A location for the intro. `final: false` is a provisional one (coordinates before
+    /// the address is known), used only if the wait runs out first.
+    func setIntroLocation(_ text: String, final: Bool) {
+        guard !introLocationFinal else { return }
+        introLocation = text
+        introLocationFinal = final
+        if final, pstnWaitWork != nil {
+            pstnWaitWork?.cancel()
+            pstnWaitWork = nil
+            startPSTNLegIfNeeded()
+        }
+    }
+
+    private func startPSTNLegWhenLocationReady() {
+        guard !pstnRequested, pstnWaitWork == nil else { return }
+        let remaining = locationRequestedAt.map { locationWait - Date().timeIntervalSince($0) } ?? 0
+        if introLocationFinal || remaining <= 0 {
+            startPSTNLegIfNeeded()
+            return
+        }
+        let sessionId = currentSessionId
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.currentSessionId == sessionId, !self.callEnded else { return }
+            self.pstnWaitWork = nil
+            self.startPSTNLegIfNeeded()
+        }
+        pstnWaitWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+    }
+
     private func startPSTNLegIfNeeded() {
+        guard !pstnRequested, !callEnded else { return }
         guard let sessionId = currentSessionId,
               let phoneNumber = pendingPhoneNumber,
               let url = URL(string: startSessionEndpoint) else {
             return
         }
 
+        pstnRequested = true
+        introLocationSent = introLocation
         postToServer(url, body: [
             "sessionId": sessionId,
             "to": phoneNumber,
@@ -561,7 +615,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         if !dispatcherConnected {
             updateStatus("Calling…", color: .orange)
         }
-        startPSTNLegIfNeeded()
+        startPSTNLegWhenLocationReady()
     }
 
     func callDidDisconnect(call: Call, error: Error?) {

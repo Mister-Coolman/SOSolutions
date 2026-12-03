@@ -25,6 +25,14 @@ struct ChatViewTest: View {
 
     @StateObject private var voiceManager = TwilioVoiceManager()
     @StateObject private var locationManager = LocationManager()
+    @State private var currentFix: LocationFix?
+    @State private var locationLookup: LocationLookup = .finding
+    @State private var isRefreshingLocation = false
+    // A location that arrived after the dispatcher was dialed (so not in the intro):
+    // sent as a message once they answer.
+    @State private var lateLocation: LocationFix?
+    // What the dispatcher was last told, shown so the user can correct it.
+    @State private var locationSentShort: String?
 
     @State private var messages: [Message] = []
     @State private var inputText: String = ""
@@ -125,6 +133,14 @@ struct ChatViewTest: View {
         // Vibration is how many deaf users notice things: dispatcher answered, new
         // dispatcher speech, a reply that wasn't delivered, call over.
         .sensoryFeedback(.success, trigger: voiceManager.dispatcherConnected) { old, new in !old && new }
+        .onChange(of: voiceManager.dispatcherConnected) { _, connected in
+            guard connected else { return }
+            // The intro (with the location in it) plays now.
+            if let fix = currentFix, voiceManager.introLocationSent == fix.spoken {
+                locationSentShort = fix.short
+            }
+            sendLateLocationIfAnswered()
+        }
         .sensoryFeedback(.impact(weight: .medium), trigger: dispatcherSpeechTick)
         .sensoryFeedback(.error, trigger: failedReplyCount) { old, new in new > old }
         .sensoryFeedback(.warning, trigger: voiceManager.callEnded) { old, new in !old && new }
@@ -499,6 +515,9 @@ struct ChatViewTest: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !voiceManager.callEnded {
+                locationBar
+            }
             if let composerNote {
                 Text(composerNote)
                     .font(.footnote)
@@ -740,8 +759,19 @@ struct ChatViewTest: View {
         }
 
         voiceManager.introCallerNumber = MedicalProfile.loadSaved()?.phoneNumber ?? ""
-        locationManager.requestLocation { address in
-            voiceManager.introLocation = address
+        // The dispatcher is dialed once this is in, or after 5 s (VoIPView.locationWait).
+        voiceManager.locationRequested()
+        locationManager.requestFix(onCoordinates: { fix in
+            voiceManager.setIntroLocation(fix.spoken, final: false)
+        }) { fix in
+            currentFix = fix
+            locationLookup = fix == nil ? .unavailable : .found
+            voiceManager.setIntroLocation(fix?.spoken ?? "", final: true)
+            // Dispatcher already dialed with no location or only coordinates: send it.
+            if let fix, let sent = voiceManager.introLocationSent, sent != fix.spoken {
+                lateLocation = fix
+                sendLateLocationIfAnswered()
+            }
         }
 
         voiceManager.fetchToken {
@@ -750,6 +780,125 @@ struct ChatViewTest: View {
     }
 
     // MARK: - End Call
+    // MARK: - Location
+
+    enum LocationLookup { case finding, found, unavailable }
+
+    // What the dispatcher knows about where the user is, and the buttons to tell them more.
+    private var locationBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text(locationText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: locationIcon)
+            }
+            .font(.footnote)
+            .foregroundStyle(.primary)
+            .accessibilityElement(children: .combine)
+
+            // Buttons wrap below each other when they don't fit side by side.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { locationButtons }
+                VStack(alignment: .leading, spacing: 8) { locationButtons }
+            }
+        }
+        // Outside the message list's scroll view: capped so it can't crowd out the conversation.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    @ViewBuilder private var locationButtons: some View {
+        if locationManager.isDenied {
+            Button("Turn on location") { LocationManager.openSettings() }
+                .buttonStyle(.bordered)
+        } else if locationLookup != .finding {
+            Button {
+                sendCurrentLocation()
+            } label: {
+                if isRefreshingLocation {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label("Send my location", systemImage: "location.fill")
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(!canDeliver || isRefreshingLocation)
+            .accessibilityLabel(isRefreshingLocation ? "Finding your location" : "Send my location")
+        }
+
+        // Only when there's no current location: a home address isn't where they are.
+        if (locationManager.isDenied || locationLookup == .unavailable), let home = homeAddress {
+            Button {
+                sendLocationMessage("My home address, which is not my current location: \(home).")
+            } label: {
+                Label("Send home address", systemImage: "house.fill")
+            }
+            .buttonStyle(.bordered)
+            .disabled(!canDeliver)
+        }
+    }
+
+    private var locationText: String {
+        if locationManager.isDenied { return "Location is off. Tell the dispatcher where you are." }
+        switch locationLookup {
+        case .finding:
+            return "Finding your location…"
+        case .unavailable:
+            return "Couldn't find your location. Tell the dispatcher where you are."
+        case .found:
+            if let locationSentShort { return "Location sent: \(locationSentShort)" }
+            return "Your location: \(currentFix?.short ?? "")"
+        }
+    }
+
+    private var locationIcon: String {
+        if locationManager.isDenied || locationLookup == .unavailable { return "location.slash" }
+        return locationSentShort == nil ? "location" : "location.fill"
+    }
+
+    // The first saved address with anything in it, as one line.
+    private var homeAddress: String? {
+        guard let address = MedicalProfile.loadSaved()?.addresses.first(where: {
+            !($0.street + $0.city + $0.state + $0.zip).trimmingCharacters(in: .whitespaces).isEmpty
+        }) else { return nil }
+        let stateZip = [address.state, address.zip].filter { !$0.isEmpty }.joined(separator: " ")
+        return [address.street, address.city, stateZip]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
+
+    // A fresh fix, sent as a message (the user may have moved, or the dispatcher asked).
+    private func sendCurrentLocation() {
+        isRefreshingLocation = true
+        locationManager.requestFix { fix in
+            isRefreshingLocation = false
+            guard let fix else {
+                locationLookup = .unavailable
+                return
+            }
+            currentFix = fix
+            locationLookup = .found
+            lateLocation = nil // this one is newer
+            sendLocationMessage("My location: \(fix.spoken).", short: fix.short)
+        }
+    }
+
+    private func sendLateLocationIfAnswered() {
+        guard let fix = lateLocation, canDeliver else { return }
+        lateLocation = nil
+        sendLocationMessage("My location: \(fix.spoken).", short: fix.short)
+    }
+
+    // Sent like a typed reply, so it shows as a bubble and gets the same retry handling.
+    private func sendLocationMessage(_ text: String, short: String? = nil) {
+        guard canDeliver else { return }
+        let message = Message(text: text, isUser: true)
+        messages.append(message)
+        deliver(messageID: message.id)
+        if let short { locationSentShort = short }
+    }
+
     private func endCall() {
         // Call already over (or never started): just close the screen.
         if voiceManager.callEnded {
