@@ -106,10 +106,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
             self.accessToken = token
             self.identity = json["identity"] as? String
-            self.updateStatus("Connecting…", color: .orange)
-
             DispatchQueue.main.async {
                 guard !self.callCancelled else { return }
+                self.updateStatus("Connecting…", color: .orange)
                 completion?()
             }
         }.resume()

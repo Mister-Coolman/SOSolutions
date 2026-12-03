@@ -131,6 +131,7 @@ struct mainView: View {
                     }
                 }
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true) // the circle shrinks, not the number
                 .padding(.top, 24)
                 .padding(.horizontal, 20)
                 .transition(.opacity)
@@ -276,11 +277,13 @@ struct mainView: View {
 
                         if !customPhoneNumber.isEmpty && !isValidCallNumber {
                             Text("Enter a valid phone number")
+                                .fixedSize(horizontal: false, vertical: true)
                                 .font(.caption)
                                 .foregroundStyle(.red)
                                 .padding(.horizontal, 4)
                         } else if needsNormalizationPreview {
                             Text("Will dial: \(normalizedCallNumber)")
+                                .fixedSize(horizontal: false, vertical: true)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 4)
