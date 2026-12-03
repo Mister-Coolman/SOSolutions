@@ -94,6 +94,10 @@ struct MedicalHistoryView: View {
                         DatePicker(selection: dateOfBirthBinding, in: ...Date(), displayedComponents: .date) {
                             Text(profile.dateOfBirthSet ? "Date of Birth" : "Date of Birth (not set)")
                         }
+                        // Picking the placeholder date itself doesn't fire the binding.
+                        if !profile.dateOfBirthSet {
+                            Button("Use This Date") { profile.dateOfBirthSet = true }
+                        }
                     } else {
                         Button("Add Date of Birth") {
                             profile.dateOfBirth = Calendar.current.date(byAdding: .year, value: -30, to: Date()) ?? Date()
