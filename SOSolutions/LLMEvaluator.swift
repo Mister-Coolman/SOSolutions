@@ -32,8 +32,24 @@ class LLMEvaluator {
     }
 
     var loadState = LoadState.idle
+    /// A load in progress. Callers that arrive meanwhile (a retried call screen, generate())
+    /// wait for it instead of starting a second download/copy of the model.
+    private var loadTask: Task<ModelContainer, Error>?
 
     func load() async throws -> ModelContainer {
+        if case .loaded(let modelContainer) = loadState {
+            return modelContainer
+        }
+        if let loadTask {
+            return try await loadTask.value
+        }
+        let task = Task { try await self.loadFromHub() }
+        loadTask = task
+        defer { loadTask = nil } // a failed load can be tried again
+        return try await task.value
+    }
+
+    private func loadFromHub() async throws -> ModelContainer {
         switch loadState {
         case .idle:
             print("LLM: load() — fetching model '\(modelConfiguration.name)' from HuggingFace…")

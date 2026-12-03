@@ -128,6 +128,9 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   `dynamicTypeSize.isAccessibilitySize` and is capped at `.accessibility2`; the photo
   suggestion is a scroll view capped at 140 pt. Anything placed outside the message list's
   `ScrollView` must have a height cap, or it can push hang-up and the message box off screen.
+- **One on-device model for the app.** `LLMEvaluator.shared` is used by every call screen;
+  concurrent `load()` calls share one in-flight load. A `generate()` that hangs leaves
+  `running` true, and simplify then does nothing until the app is relaunched.
 - **Phone numbers:** dial with E.164 (`SecretsHelper.normalizeToE164`), show with
   `SecretsHelper.displayFormat` ("+1 (518) 555-1234"; non-NANP numbers unchanged).
 - **Medical profile:** edits autosave; Cancel restores the profile as it was when the sheet

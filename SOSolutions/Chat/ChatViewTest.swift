@@ -93,7 +93,8 @@ struct ChatViewTest: View {
         }
         .onChange(of: voiceManager.callFailed) { _, failed in
             if failed {
-                announce("The call didn't connect. \(voiceManager.callStatus). Try again is at the end of the conversation.")
+                // Not callStatus: it's updated asynchronously and may still say "Ringing…".
+                announce("The call didn't connect. Try again is at the end of the conversation.")
             }
         }
         .onChange(of: voiceManager.callEnded) { _, ended in
