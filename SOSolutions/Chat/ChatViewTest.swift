@@ -493,7 +493,8 @@ struct ChatViewTest: View {
         guard descriptions.indices.contains(currentIndex) else { return }
         inputText = descriptions[currentIndex]
         descriptions.removeAll()
-        composerFocusRequest += 1
+        // The composer is disabled once the call is over: don't open a keyboard into it.
+        if !voiceManager.callEnded { composerFocusRequest += 1 }
     }
 
     private var composer: some View {
