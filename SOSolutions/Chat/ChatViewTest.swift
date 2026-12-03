@@ -31,7 +31,9 @@ struct ChatViewTest: View {
     // One body line at the current text size (so large text isn't clipped before the
     // first measurement), within the 44...120 the text view allows.
     @State private var composerHeight: CGFloat = min(max(UIFont.preferredFont(forTextStyle: .body).lineHeight + 4, 44), 120)
-    @FocusState private var isComposerFocused: Bool
+    // Bumped to open the keyboard in the composer (e.g. after "Use this suggestion").
+    // Not @FocusState: `.focused` on the UIKit text view doesn't move first responder.
+    @State private var composerFocusRequest = 0
     // Bumped when the UIKit text view starts editing (`.focused` doesn't see that).
     @State private var composerEditingTick = 0
 
@@ -491,7 +493,7 @@ struct ChatViewTest: View {
         guard descriptions.indices.contains(currentIndex) else { return }
         inputText = descriptions[currentIndex]
         descriptions.removeAll()
-        isComposerFocused = true
+        composerFocusRequest += 1
     }
 
     private var composer: some View {
@@ -519,10 +521,10 @@ struct ChatViewTest: View {
 
     private var composerRow: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            GrowingTextView(text: $inputText, measuredHeight: $composerHeight) {
+            GrowingTextView(text: $inputText, measuredHeight: $composerHeight,
+                            focusRequest: composerFocusRequest) {
                 composerEditingTick += 1
             }
-                .focused($isComposerFocused)
                 .frame(height: composerHeight)
                 .overlay(alignment: .topLeading) {
                     if inputText.isEmpty {
@@ -972,6 +974,8 @@ struct ChatViewTest: View {
 private struct GrowingTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var measuredHeight: CGFloat
+    /// A change to this asks the text view to become first responder.
+    var focusRequest: Int = 0
     var onBeginEditing: () -> Void = {}
 
     func makeUIView(context: Context) -> UITextView {
@@ -990,6 +994,11 @@ private struct GrowingTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if focusRequest != context.coordinator.lastFocusRequest {
+            context.coordinator.lastFocusRequest = focusRequest
+            DispatchQueue.main.async { uiView.becomeFirstResponder() }
+        }
         if uiView.text != text {
             uiView.text = text
         }
@@ -1008,10 +1017,12 @@ private struct GrowingTextView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
-        let parent: GrowingTextView
+        var parent: GrowingTextView
+        var lastFocusRequest: Int
 
         init(_ parent: GrowingTextView) {
             self.parent = parent
+            self.lastFocusRequest = parent.focusRequest
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
