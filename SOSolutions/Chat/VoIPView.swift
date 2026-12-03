@@ -150,7 +150,6 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         }
 
         updateStatus("Connecting…", color: .orange)
-        Self.allowHapticsDuringCall()
         activeCall = TwilioVoiceSDK.connect(options: connectOptions, delegate: self)
     }
 
@@ -164,17 +163,15 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     }
 
     // iOS mutes haptics while the microphone records unless the audio session allows
-    // them, and the call screen's vibrations are how deaf users notice events. Keep
-    // Twilio's default session setup and add that one option on top.
-    private static let audioDevice = DefaultAudioDevice()
-
-    private static func allowHapticsDuringCall() {
-        let device = audioDevice
-        device.block = {
-            DefaultAudioDevice.DefaultAVAudioSessionConfigurationBlock()
-            try? AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
+    // them, and the call screen's vibrations are how deaf users notice events. Twilio
+    // configures the session when the call starts; this adds only that one option to it
+    // (no category or route change). Called when the call starts ringing and connects.
+    private func allowHapticsDuringCall() {
+        do {
+            try AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
+        } catch {
+            print("Couldn't allow haptics during the call: \(error.localizedDescription)")
         }
-        TwilioVoiceSDK.audioDevice = device
     }
 
     // MARK: - Hang Up
@@ -536,6 +533,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
     // MARK: - CallDelegate
     func callDidStartRinging(call: Call) {
+        allowHapticsDuringCall()
         DispatchQueue.main.async {
             self.updateStatus("Connecting…", color: .orange)
         }
@@ -544,6 +542,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     func callDidConnect(call: Call) {
         print("APP CALL CONNECTED, sid:", call.sid)
         activeCall = call
+        allowHapticsDuringCall()
         isConnected = true
         reconnectAttempt = 0
         // Guarded in case it ever runs after the dispatcher answered.

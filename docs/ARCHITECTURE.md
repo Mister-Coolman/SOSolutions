@@ -109,7 +109,9 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
 - **Haptics are alerts.** Deaf users notice vibration, not sound: the call screen vibrates
   when the dispatcher answers, on new dispatcher speech (`dispatcherSpeechTick`), when a reply
   fails, and when the call ends (`.sensoryFeedback` on `ChatViewTest`). Hang-up asks for
-  confirmation while the call is live.
+  confirmation while the call is live. iOS mutes haptics while recording unless the audio session sets
+  `allowHapticsAndSystemSoundsDuringRecording`; `TwilioVoiceManager.allowHapticsDuringCall`
+  sets it on ringing and connect, on top of Twilio's own session setup.
 - **Call status text is user-facing.** `TwilioVoiceManager.updateStatus` strings show in the
   header; keep them plain ("Calling…", "Ringing…", "Connected to dispatcher"). Pre-answer
   statuses (start-session reply, `ringing`, conference start, app leg connect) are guarded
