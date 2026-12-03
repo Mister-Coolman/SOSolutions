@@ -579,10 +579,10 @@ struct ChatViewTest: View {
     }
 
     // The server accepted this reply but the dispatcher never heard it: mark the
-    // bubble so the user can tap to resend it. Replies play in order, so with
-    // identical texts the earliest one not already marked is the one that failed.
+    // bubble so the user can tap to resend it. With identical texts, mark the most
+    // recent one not already marked (two failures mark two bubbles).
     private func markReplyFailed(_ text: String) {
-        guard let i = messages.firstIndex(where: { $0.isUser && $0.text == text && !$0.sendFailed }) else { return }
+        guard let i = messages.lastIndex(where: { $0.isUser && $0.text == text && !$0.sendFailed }) else { return }
         messages[i].sendFailed = true
     }
 
