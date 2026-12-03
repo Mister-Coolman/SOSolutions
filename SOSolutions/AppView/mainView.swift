@@ -202,13 +202,15 @@ struct mainView: View {
 
                 // Saved numbers scroll; Custom and Contacts always show on their own row
                 // (they used to sit off screen at the end of the scrolling row).
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(phoneNumbers, id: \.self) { option in
-                            numberChip(SecretsHelper.displayFormat(option), icon: nil, option: option)
+                if !phoneNumbers.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(phoneNumbers, id: \.self) { option in
+                                numberChip(SecretsHelper.displayFormat(option), icon: nil, option: option)
+                            }
                         }
+                        .padding(.horizontal)
                     }
-                    .padding(.horizontal)
                 }
 
                 ViewThatFits(in: .horizontal) {

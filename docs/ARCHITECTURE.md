@@ -133,8 +133,9 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   `running` true, and simplify then does nothing until the app is relaunched.
 - **Status vs activity on the call screen.** The status line is always the connection state
   (`callStatus`); what's happening (the app reading the user's reply aloud, a photo being
-  analyzed, an error) goes in the banner. The server's `speaking` event means *our* reply is
-  playing, not the dispatcher talking. After the call ends, failed replies say "Not
+  analyzed, an error) goes in the banner. The server's `speaking` event means the app's
+  speech is playing into the call (the intro, a reply, or the goodbye), never the dispatcher
+  talking, so the banner doesn't say which. After the call ends, failed replies say "Not
   delivered" with no retry and aren't buttons.
 - **Home screen numbers:** saved numbers scroll in one row; Custom and Contacts sit on their
   own row so they're always visible.

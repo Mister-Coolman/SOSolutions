@@ -114,7 +114,7 @@ struct MedicalHistoryView: View {
                 Section {
                     ForEach($profile.addresses) { $address in
                         VStack(alignment: .leading, spacing: 6) {
-                            labeledField("Street", text: $address.street, wraps: true)
+                            labeledField("Street", text: $address.street, prompt: "e.g. 12 Main St, Apt 4", wraps: true)
                             labeledField("City", text: $address.city)
                             labeledField("State", text: $address.state)
                             labeledField("ZIP", text: $address.zip)
@@ -137,7 +137,7 @@ struct MedicalHistoryView: View {
                 Section {
                     ForEach($profile.medications) { $med in
                         VStack(alignment: .leading, spacing: 6) {
-                            labeledField("Medication", text: $med.name, wraps: true)
+                            labeledField("Medication", text: $med.name, prompt: "e.g. Warfarin", wraps: true)
                             labeledField("Dosage", text: $med.dosage)
                             labeledField("How often", text: $med.frequency)
                         }

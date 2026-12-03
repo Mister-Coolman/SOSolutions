@@ -327,7 +327,7 @@ struct ChatViewTest: View {
     // Instead of a blank screen while the call connects.
     private var waitingGuidance: some View {
         VStack(spacing: 12) {
-            Text(voiceManager.callStatus)
+            Text(voiceManager.callStatus == "Idle" ? "Preparing call…" : voiceManager.callStatus)
                 .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
             Text("The dispatcher's words will appear here.")
@@ -457,7 +457,8 @@ struct ChatViewTest: View {
             // Capped and scrollable: at large text a long suggestion used to push the
             // header (hang-up, status) and the message box off the screen.
             ScrollView {
-                Text(descriptions[currentIndex])
+                // Guarded: a new photo can return fewer suggestions than the old index.
+                Text(descriptions.indices.contains(currentIndex) ? descriptions[currentIndex] : descriptions[0])
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .multilineTextAlignment(.leading)
                     .foregroundStyle(.primary)
@@ -578,7 +579,8 @@ struct ChatViewTest: View {
             return "Analyzing photo…"
         }
         if isRemoteSpeaking {
-            return "Reading your message to the dispatcher… You can keep typing."
+            // Not "your message": the server also sends this for the intro and the goodbye.
+            return "The app is speaking to the dispatcher… You can keep typing."
         }
         return ""
     }
@@ -670,7 +672,7 @@ struct ChatViewTest: View {
         guard !messages[index].sendFailed else { return }
         messages[index].sendFailed = true
         let words = messages[index].text.split(separator: " ").prefix(6).joined(separator: " ")
-        announce("Not delivered: \(words). Double-tap the message to send it again.")
+        announce("Not delivered: \(words)." + (voiceManager.callEnded ? "" : " Double-tap the message to send it again."))
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
@@ -897,6 +899,7 @@ struct ChatViewTest: View {
         isLoading = true
         errorMessage = nil
         descriptions = []
+        currentIndex = 0
 
         do {
             descriptions = try await FireworksService.analyzeImage(uiImage)
