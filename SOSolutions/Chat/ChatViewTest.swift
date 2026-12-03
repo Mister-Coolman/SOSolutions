@@ -814,8 +814,9 @@ struct ChatViewTest: View {
             voiceManager.setIntroLocation(fix.spoken, final: false)
         }) { fix in
             currentFix = fix
-            locationLookup = fix == nil ? .unavailable : .found
-            if fix == nil {
+            let willRetry = fix == nil && !locationManager.isDenied
+            locationLookup = fix != nil ? .found : (willRetry ? .retrying : .unavailable)
+            if fix == nil && !willRetry {
                 announce(locationManager.isDenied
                     ? "Location is off. Tell the dispatcher where you are."
                     : "Couldn't find your location. Tell the dispatcher where you are.")
@@ -829,9 +830,17 @@ struct ChatViewTest: View {
             }
             // No fresh fix in time (e.g. GPS cold start): keep trying a little longer, and
             // send it as a message once it comes.
-            if fix == nil, !locationManager.isDenied {
+            if willRetry {
                 locationManager.requestFix(maxWait: 15) { retry in
-                    guard let retry, currentFix == nil else { return }
+                    // "Send my location" joined this lookup and sends it itself.
+                    guard !isRefreshingLocation else { return }
+                    guard let retry, currentFix == nil else {
+                        if retry == nil, currentFix == nil {
+                            locationLookup = .unavailable
+                            announce("Couldn't find your location. Tell the dispatcher where you are.")
+                        }
+                        return
+                    }
                     currentFix = retry
                     locationLookup = .found
                     lateLocation = retry
@@ -847,7 +856,7 @@ struct ChatViewTest: View {
 
     // MARK: - Location
 
-    enum LocationLookup { case finding, found, unavailable }
+    enum LocationLookup { case finding, retrying, found, unavailable }
 
     // What the dispatcher knows about where the user is, and the buttons to tell them more.
     private var locationBar: some View {
@@ -898,7 +907,7 @@ struct ChatViewTest: View {
         }
 
         // Only when there's no current location: a home address isn't where they are.
-        if (locationManager.isDenied || locationLookup == .unavailable), let home = homeAddress {
+        if (locationManager.isDenied || locationLookup == .unavailable || locationLookup == .retrying), let home = homeAddress {
             Button {
                 sendLocationMessage("My home address, which is not my current location: \(home).",
                                     short: "home address (not current location)")
@@ -916,6 +925,8 @@ struct ChatViewTest: View {
         switch locationLookup {
         case .finding:
             return "Finding your location…"
+        case .retrying:
+            return "Still looking for your location… You can tell the dispatcher where you are."
         case .unavailable:
             return "Couldn't find your location. Tell the dispatcher where you are."
         case .found:

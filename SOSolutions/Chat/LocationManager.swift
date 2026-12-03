@@ -93,8 +93,8 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
                     onCoordinates: @escaping (LocationFix) -> Void = { _ in },
                     completion: @escaping (LocationFix?) -> Void) {
         waiters.append((onCoordinates, completion))
-        if let maxWait { nextMaxWait = maxWait }
-        guard !isUpdating else { return } // joins the fix already being taken (or geocoded)
+        guard !isUpdating else { return } // joins the fix already being taken (its wait stands)
+        nextMaxWait = maxWait
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization() // continues in didChangeAuthorization
