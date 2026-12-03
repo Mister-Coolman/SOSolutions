@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import Combine
 import TwilioVoice
 
@@ -149,6 +150,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         }
 
         updateStatus("Connecting…", color: .orange)
+        Self.allowHapticsDuringCall()
         activeCall = TwilioVoiceSDK.connect(options: connectOptions, delegate: self)
     }
 
@@ -159,6 +161,20 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             self.hangUp(status: text)
             self.updateStatus(text, color: .red)
         }
+    }
+
+    // iOS mutes haptics while the microphone records unless the audio session allows
+    // them, and the call screen's vibrations are how deaf users notice events. Keep
+    // Twilio's default session setup and add that one option on top.
+    private static let audioDevice = DefaultAudioDevice()
+
+    private static func allowHapticsDuringCall() {
+        let device = audioDevice
+        device.block = {
+            DefaultAudioDevice.DefaultAVAudioSessionConfigurationBlock()
+            try? AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
+        }
+        TwilioVoiceSDK.audioDevice = device
     }
 
     // MARK: - Hang Up
