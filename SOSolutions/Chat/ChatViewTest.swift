@@ -79,6 +79,12 @@ struct ChatViewTest: View {
             silenceTimer = nil
         }
         .onChange(of: voiceManager.callEnded) { _, ended in
+            // Keep the dispatcher's last words: commit whatever was still a live preview.
+            if ended {
+                silenceTimer?.invalidate()
+                silenceTimer = nil
+                commitTranscript(force: true)
+            }
             // Close the screen only after the goodbye has played and the call is down.
             if ended && isEndingCall {
                 leaveChat()
@@ -405,7 +411,9 @@ struct ChatViewTest: View {
                 currentTranscript = cleaned
                 silenceTimer?.invalidate()
 
-                if isFinal {
+                // A final result, or text arriving after the call ended (no timer
+                // should be left running then): show it as a bubble right away.
+                if isFinal || voiceManager.callEnded {
                     commitTranscript(force: true)
                     return
                 }
@@ -421,6 +429,10 @@ struct ChatViewTest: View {
                     RunLoop.main.add(silenceTimer, forMode: .common)
                 }
             }
+        }
+
+        voiceManager.onReplyFailed = { text in
+            markReplyFailed(text)
         }
 
         voiceManager.onSpeakingStateChange = { isSpeaking in
@@ -561,6 +573,13 @@ struct ChatViewTest: View {
             guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
             messages[i].sendFailed = !ok
         }
+    }
+
+    // The server accepted this reply but the dispatcher never heard it: mark the
+    // most recent bubble with that text so the user can tap to resend it.
+    private func markReplyFailed(_ text: String) {
+        guard let i = messages.lastIndex(where: { $0.isUser && $0.text == text }) else { return }
+        messages[i].sendFailed = true
     }
 
     // MARK: - Image analysis

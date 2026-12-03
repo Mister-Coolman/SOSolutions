@@ -25,10 +25,10 @@ Server-side Deepgram settings: `nova-2-phonecall`, interim results, `endpointing
 
 - Add timers to `RunLoop.main` in `.common` mode so they fire while scrolling, and invalidate
   them when a new update arrives.
-- **Known gap:** today `silenceTimer` is invalidated only in `onDisappear`, and nothing commits
-  a pending interim transcript on hang-up, so the dispatcher's last words can be lost if no
-  final arrives. Fixing that (commit with `force: true`, then invalidate, when the call ends)
-  is a valid task; don't assume it already happens.
+- **Call end keeps the last words:** `onChange(of: voiceManager.callEnded)` invalidates
+  `silenceTimer` and commits the pending preview with `force: true`; text that arrives after
+  the call ended is committed straight away instead of starting a timer. Keep both if you
+  restructure the handler.
 - Thresholds trade noise against lost short replies ("yes", "okay"). Lowering
   `shouldCommitTranscript` lets short answers through; say which you chose and why.
 - Server-side timing (Deepgram endpointing) and app timing interact: changing one may need

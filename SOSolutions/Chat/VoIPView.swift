@@ -19,6 +19,8 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     // Transcription updates: (text, isFinal)
     var onTranscriptionUpdate: ((String, Bool) -> Void)?
     var onSpeakingStateChange: ((Bool) -> Void)?
+    /// A reply the server accepted but Twilio couldn't play to the dispatcher (its text).
+    var onReplyFailed: ((String) -> Void)?
 
     // MARK: - Private state
     private var accessToken: String?
@@ -387,8 +389,14 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         if type == "speaking",
            let state = json["state"] as? String {
             let isSpeaking = (state == "start" || state == "queued")
+            // Twilio couldn't play an accepted reply (server sends its text).
+            let failedText = (state == "error" && json["reason"] as? String == "announcement-failed")
+                ? json["text"] as? String : nil
             DispatchQueue.main.async {
                 self.onSpeakingStateChange?(isSpeaking)
+                if let failedText, !failedText.isEmpty {
+                    self.onReplyFailed?(failedText)
+                }
             }
         }
 

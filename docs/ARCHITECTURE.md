@@ -39,7 +39,7 @@ mainView (confirm) ─► rootView.inChat = true ─► ChatViewTest.onAppear �
             └─ callDidConnect → POST /start-session (dial dispatcher)
 WS messages ─► handleWebSocketMessage:
   transcription(transcript, isFinal) ─► onTranscriptionUpdate ─► preview; commitTranscript on final or 2.5 s silence
-  speaking      ─► onSpeakingStateChange (banner)
+  speaking      ─► onSpeakingStateChange (banner); error + reason announcement-failed ─► onReplyFailed ─► bubble "Not delivered"
   call-status / conference / server(registered) ─► status text, dispatcherConnected, hangUp on final states
   call-ending   ─► hangUp()
 Composer ─► deliver() ─► speak() ─► POST /speak  (409/fail → bubble marked "Not delivered", tap to retry)
@@ -99,5 +99,5 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
 - **Twilio "Failed to connect (code)"** shows the Voice SDK error code. 20103 means the
   server's `TWILIO_API_KEY` doesn't match `TWILIO_ACCOUNT_SID`, or the account is suspended or
   out of funds.
-- **README drift:** the README's tech stack says photo descriptions use Qwen 3.6 Plus;
-  `FireworksService.modelName` is the source of truth.
+- **Photo model:** `FireworksService.modelName` is the source of truth; keep the README's tech
+  table in step when it changes.
