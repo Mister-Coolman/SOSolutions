@@ -297,7 +297,7 @@ struct ChatViewTest: View {
                 bubbleTapped(message)
             }
             .accessibilityAction(named: "Copy") {
-                UIPasteboard.general.string = displayText(for: message.wrappedValue)
+                UIPasteboard.general.string = shownWords(for: message.wrappedValue)
             }
 
             if !message.wrappedValue.isUser {
@@ -468,14 +468,24 @@ struct ChatViewTest: View {
         if message.isUser {
             return "You: \(message.text)" + (message.sendFailed ? ". Not delivered." : "")
         }
-        if message.showSimple && message.simpleText == "Simplifying…" {
+        if message.showSimple && message.simpleText == Self.simplifyingText {
             return "Dispatcher: \(message.text). Simplifying."
         }
         if message.showSimple && message.simpleText == Self.simplifyFailedText {
             return "Dispatcher: \(message.text). Couldn't simplify."
         }
-        let shown = displayText(for: message)
+        let shown = shownWords(for: message)
         return "Dispatcher: \(shown)" + (shown != message.text ? ". Simplified." : "")
+    }
+
+    // The words a bubble stands for: the simplified version when it's shown and
+    // ready, otherwise the original (never the "Simplifying…" / failure status).
+    private func shownWords(for message: Message) -> String {
+        let status = [Self.simplifyingText, Self.simplifyFailedText]
+        if let simple = message.simpleText, message.showSimple, !simple.isEmpty, !status.contains(simple) {
+            return simple
+        }
+        return message.text
     }
 
     private func bubbleAccessibilityHint(_ message: Message) -> String {
@@ -636,8 +646,7 @@ struct ChatViewTest: View {
                 messages[lastIdx].text = cleaned
                 // Only the new words: announcements are queued, so repeating the whole
                 // growing bubble would leave VoiceOver behind the live call.
-                announceDispatcher(String(cleaned.dropFirst(existing.count))
-                    .trimmingCharacters(in: .whitespaces))
+                announceDispatcher(newWords(in: cleaned, after: existing.count))
             } else if existingNorm.hasPrefix(cleanedNorm) {
                 // Existing is already a superset — skip this duplicate chunk
                 lastStableTranscript = cleaned
@@ -658,6 +667,17 @@ struct ChatViewTest: View {
         lastStableTranscript = cleaned
         lastCommitTime = now
         currentTranscript = ""
+    }
+
+    // The text after the first `count` characters, starting at a word boundary: if
+    // "Unit 12" became "Unit 123", announce "123", not "3".
+    private func newWords(in text: String, after count: Int) -> String {
+        guard count < text.count else { return "" }
+        var start = text.index(text.startIndex, offsetBy: count)
+        while start > text.startIndex, !text[text.index(before: start)].isWhitespace {
+            start = text.index(before: start)
+        }
+        return String(text[start...]).trimmingCharacters(in: .whitespaces)
     }
 
     private func parseTranscript(_ raw: String) -> String? {
@@ -731,6 +751,7 @@ struct ChatViewTest: View {
     }
 
     private static let simplifyFailedText = "Unable to simplify (tap to retry)"
+    private static let simplifyingText = "Simplifying…"
 
     private func handleMessageTap(_ message: Binding<Message>) {
         let failed = message.wrappedValue.simpleText == Self.simplifyFailedText
@@ -742,7 +763,7 @@ struct ChatViewTest: View {
 
         if let simpleText = message.wrappedValue.simpleText,
            !simpleText.isEmpty,
-           simpleText != "Simplifying…",
+           simpleText != Self.simplifyingText,
            !failed {
             message.wrappedValue.showSimple = true
             return
@@ -757,7 +778,7 @@ struct ChatViewTest: View {
         simplifyingMessageID = messageID
 
         // Show immediate feedback so it's clear the tap registered
-        message.wrappedValue.simpleText = "Simplifying…"
+        message.wrappedValue.simpleText = Self.simplifyingText
         message.wrappedValue.showSimple = true
 
         print("LLM: tap registered — requesting simplification")
