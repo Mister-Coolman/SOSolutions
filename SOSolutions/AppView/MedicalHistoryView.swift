@@ -76,6 +76,8 @@ struct MedicalHistoryView: View {
     @State private var profile = MedicalProfile()
     // The profile as it was when the sheet opened: Cancel puts it back (edits autosave).
     @State private var original: MedicalProfile?
+    // The date picker is showing, but no date counts until the user picks one.
+    @State private var showDatePicker = false
     
     private let cloudStore = NSUbiquitousKeyValueStore.default
     
@@ -86,14 +88,16 @@ struct MedicalHistoryView: View {
                 // MARK: BASIC INFO
                 Section("Basic Information") {
                     TextField("Full Name", text: $profile.name)
-                    // Not filled in until the user sets it (it used to default to today).
-                    if profile.dateOfBirthSet {
-                        DatePicker("Date of Birth", selection: $profile.dateOfBirth,
-                                   in: ...Date(), displayedComponents: .date)
+                    // Not filled in until the user picks a date: showing the picker (with
+                    // a placeholder date) doesn't count as entering one.
+                    if profile.dateOfBirthSet || showDatePicker {
+                        DatePicker(selection: dateOfBirthBinding, in: ...Date(), displayedComponents: .date) {
+                            Text(profile.dateOfBirthSet ? "Date of Birth" : "Date of Birth (not set)")
+                        }
                     } else {
                         Button("Add Date of Birth") {
                             profile.dateOfBirth = Calendar.current.date(byAdding: .year, value: -30, to: Date()) ?? Date()
-                            profile.dateOfBirthSet = true
+                            showDatePicker = true
                         }
                     }
                     TextField("Callback Phone Number (e.g. +15185551234)", text: $profile.phoneNumber)
@@ -219,6 +223,17 @@ struct MedicalHistoryView: View {
     // MARK: - STORAGE HELPERS
     // =====================================================
     
+    // Picking a date is what marks it as entered.
+    private var dateOfBirthBinding: Binding<Date> {
+        Binding(
+            get: { profile.dateOfBirth },
+            set: {
+                profile.dateOfBirth = $0
+                profile.dateOfBirthSet = true
+            }
+        )
+    }
+
     // A binding to one row that can't crash when the row is deleted while a
     // TextField still holds the old index (a known SwiftUI hazard with indices).
     private func safeBinding(_ list: WritableKeyPath<MedicalProfile, [String]>, _ i: Int) -> Binding<String> {

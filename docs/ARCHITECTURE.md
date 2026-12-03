@@ -117,7 +117,8 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
   A failure before the call starts (token, setup, no number) goes through `failBeforeCall`,
   which ends the call so the screen shows the error and a Close button.
 - **Medical profile:** edits autosave; Cancel restores the profile as it was when the sheet
-  opened. `dateOfBirthSet` is false until the user sets a date (older saved files decode as
+  opened. `dateOfBirthSet` is false until the user picks a date in the picker (showing it
+  with a placeholder date doesn't count; older saved files decode as
   set). Allergy/illness rows use `safeBinding` so deleting a row can't index out of range.
 - **Contact picker + "Custom" chip:** switching to Custom clears the number field, so a
   contact picked from another chip, or the custom number of the call just left, goes through
