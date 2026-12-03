@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import SwiftData
 
 @main
 struct SOSolutionsApp: App {
@@ -14,7 +13,6 @@ struct SOSolutionsApp: App {
     var body: some Scene {
         WindowGroup {
            rootView()
-            //ContentView()
         }
     }
 }

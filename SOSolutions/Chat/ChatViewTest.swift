@@ -1,8 +1,5 @@
 import SwiftUI
-import TwilioVoice
-import PhotosUI
-import RegexBuilder
-import CoreLocation
+import UIKit
 
 struct Message: Identifiable, Equatable {
     let id = UUID()
@@ -521,10 +518,6 @@ struct ChatViewTest: View {
         currentTranscript = ""
     }
 
-    private func readTranscript(rawTranscript: String) -> String {
-        parseTranscript(rawTranscript) ?? ""
-    }
-
     private func parseTranscript(_ raw: String) -> String? {
         if let data = raw.data(using: .utf8),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -637,32 +630,6 @@ struct ChatViewTest: View {
             }
             messages[i].showSimple = true
         }
-    }
-
-    private func isModelDownloading() -> Bool {
-        llm.modelInfo.contains("Downloading")
-    }
-
-    private func isModelLoaded() -> Bool {
-        llm.modelInfo.contains("Loaded")
-    }
-
-    private func getDownloadProgress() -> Double {
-        let regex = Regex {
-            "Downloading"
-            ZeroOrMore(.any, .reluctant)
-            ": "
-            Capture {
-                OneOrMore(.digit)
-            }
-            "%"
-        }
-
-        if let match = llm.modelInfo.firstMatch(of: regex),
-           let percentage = Double(match.1) {
-            return percentage
-        }
-        return 0
     }
 }
 

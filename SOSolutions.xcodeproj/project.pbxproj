@@ -8,7 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		0714EE722F4E843100B25F40 /* TwilioVoice in Frameworks */ = {isa = PBXBuildFile; productRef = 0714EE712F4E843100B25F40 /* TwilioVoice */; };
-		0714EE742F4E843100B25F40 /* TwilioVoice-static in Frameworks */ = {isa = PBXBuildFile; productRef = 0714EE732F4E843100B25F40 /* TwilioVoice-static */; };
 		07DC8D8D2F3C2C7200E8A644 /* MLXLLM in Frameworks */ = {isa = PBXBuildFile; productRef = 07DC8D8C2F3C2C7200E8A644 /* MLXLLM */; };
 /* End PBXBuildFile section */
 
@@ -73,7 +72,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				07DC8D8D2F3C2C7200E8A644 /* MLXLLM in Frameworks */,
-				0714EE742F4E843100B25F40 /* TwilioVoice-static in Frameworks */,
 				0714EE722F4E843100B25F40 /* TwilioVoice in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -146,7 +144,6 @@
 			packageProductDependencies = (
 				07DC8D8C2F3C2C7200E8A644 /* MLXLLM */,
 				0714EE712F4E843100B25F40 /* TwilioVoice */,
-				0714EE732F4E843100B25F40 /* TwilioVoice-static */,
 			);
 			productName = SOSolutions;
 			productReference = 207006B42F2CF1A6002F7D5E /* SOSolutions.app */;
@@ -325,7 +322,6 @@
 				INFOPLIST_KEY_NSContactsUsageDescription = "SOSolutions uses your contacts so you can quickly select a number to call.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Your location is shared with the 911 dispatcher to help them locate you quickly.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app needs microphone access to record speech.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "This app uses speech recognition to convert speech to text.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -365,7 +361,6 @@
 				INFOPLIST_KEY_NSContactsUsageDescription = "SOSolutions uses your contacts so you can quickly select a number to call.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Your location is shared with the 911 dispatcher to help them locate you quickly.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app needs microphone access to record speech.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "This app uses speech recognition to convert speech to text.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -656,11 +651,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 0714EE702F4E843100B25F40 /* XCRemoteSwiftPackageReference "twilio-voice-ios" */;
 			productName = TwilioVoice;
-		};
-		0714EE732F4E843100B25F40 /* TwilioVoice-static */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 0714EE702F4E843100B25F40 /* XCRemoteSwiftPackageReference "twilio-voice-ios" */;
-			productName = "TwilioVoice-static";
 		};
 		07DC8D8C2F3C2C7200E8A644 /* MLXLLM */ = {
 			isa = XCSwiftPackageProductDependency;
