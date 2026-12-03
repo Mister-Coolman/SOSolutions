@@ -84,9 +84,9 @@ struct mainView: View {
                     .frame(minWidth: 44, minHeight: 44)
                 }
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .accessibilityElement(children: .ignore)
+                // Label only: replacing the element (children: .ignore) can drop the
+                // button's double-tap action.
                 .accessibilityLabel("Medical info")
-                .accessibilityAddTraits(.isButton)
             }
             .padding()
             .overlay(

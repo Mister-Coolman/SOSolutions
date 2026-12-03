@@ -32,6 +32,8 @@ struct ChatViewTest: View {
     // first measurement), within the 44...120 the text view allows.
     @State private var composerHeight: CGFloat = min(max(UIFont.preferredFont(forTextStyle: .body).lineHeight + 4, 44), 120)
     @FocusState private var isComposerFocused: Bool
+    // Bumped when the UIKit text view starts editing (`.focused` doesn't see that).
+    @State private var composerEditingTick = 0
 
     // Camera / image analysis
     @State private var image: UIImage?
@@ -315,8 +317,7 @@ struct ChatViewTest: View {
                 scrollToBottom(proxy)
             }
             // The keyboard would hide the dispatcher's latest question: scroll once it's up.
-            .onChange(of: isComposerFocused) { _, focused in
-                guard focused else { return }
+            .onChange(of: composerEditingTick) { _, _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     scrollToBottom(proxy)
                 }
@@ -518,7 +519,9 @@ struct ChatViewTest: View {
 
     private var composerRow: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            GrowingTextView(text: $inputText, measuredHeight: $composerHeight)
+            GrowingTextView(text: $inputText, measuredHeight: $composerHeight) {
+                composerEditingTick += 1
+            }
                 .focused($isComposerFocused)
                 .frame(height: composerHeight)
                 .overlay(alignment: .topLeading) {
@@ -969,6 +972,7 @@ struct ChatViewTest: View {
 private struct GrowingTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var measuredHeight: CGFloat
+    var onBeginEditing: () -> Void = {}
 
     func makeUIView(context: Context) -> UITextView {
         let textView = UITextView()
@@ -1008,6 +1012,10 @@ private struct GrowingTextView: UIViewRepresentable {
 
         init(_ parent: GrowingTextView) {
             self.parent = parent
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            parent.onBeginEditing()
         }
 
         func textViewDidChange(_ textView: UITextView) {
