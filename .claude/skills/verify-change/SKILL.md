@@ -25,8 +25,11 @@ These commands have not been confirmed from this repo yet. The first person to r
 Mac should fix them here and in `CLAUDE.md`.
 
 ```bash
-xcodebuild -project SOSolutions.xcodeproj -scheme SOSolutions \
-  -destination 'platform=iOS Simulator,name=iPhone 17' build 2>&1 | tee .verification/build.log
+(
+  set -o pipefail  # without it, tee's success hides a failed build
+  xcodebuild -project SOSolutions.xcodeproj -scheme SOSolutions \
+    -destination 'platform=iOS Simulator,name=iPhone 17' build 2>&1 | tee .verification/build.log
+)
 ```
 
 - No shared scheme is committed; open the project in Xcode once so it auto-creates one.

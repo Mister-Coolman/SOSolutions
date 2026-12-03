@@ -52,19 +52,94 @@ missing = sorted(referenced - defined)
 check(not missing, "pbxproj: every referenced object ID is defined", ", ".join(missing[:10]))
 
 # 3. Swift sources: no merge-conflict markers; balanced braces outside strings/comments.
-def strip_swift(src):
-    src = re.sub(r'"""[\s\S]*?"""', '""', src)          # multi-line strings
-    src = re.sub(r'"(?:\\.|[^"\\\n])*"', '""', src)      # single-line strings
-    src = re.sub(r"/\*[\s\S]*?\*/", "", src)             # block comments
-    return re.sub(r"//[^\n]*", "", src)                  # line comments
+STRING_OPEN = re.compile(r'(#*)("""|")')
+
+
+def swift_code(src):
+    """Return only the code characters of Swift source: drops comments (nested
+    /* */ too) and string contents, but keeps code inside \\( ) interpolation,
+    including raw #"..."# and multi-line strings. Unterminated single-line strings
+    end at the newline so one bad line can't swallow the file."""
+    out, i, n = [], 0, len(src)
+    stack = [["code", 0]]  # code frames count parens; string frames: [kind, hashes, multiline]
+    while i < n:
+        top = stack[-1]
+        if top[0] == "code":
+            if src.startswith("//", i):
+                j = src.find("\n", i)
+                i = n if j < 0 else j
+                continue
+            if src.startswith("/*", i):
+                depth, i = 1, i + 2
+                while i < n and depth:
+                    if src.startswith("/*", i):
+                        depth, i = depth + 1, i + 2
+                    elif src.startswith("*/", i):
+                        depth, i = depth - 1, i + 2
+                    else:
+                        i += 1
+                continue
+            m = STRING_OPEN.match(src, i)
+            if m:
+                stack.append(["str", len(m.group(1)), m.group(2) == '"""'])
+                i = m.end()
+                continue
+            c = src[i]
+            if len(stack) > 1 and c == ")" and top[1] == 0:  # end of an interpolation
+                stack.pop()
+                i += 1
+                continue
+            if len(stack) > 1 and c in "()":
+                top[1] += 1 if c == "(" else -1
+            out.append(c)
+            i += 1
+        else:
+            _, hashes, multiline = top
+            close = ('"""' if multiline else '"') + "#" * hashes
+            if src.startswith(close, i):
+                stack.pop()
+                i += len(close)
+                continue
+            escape = "\\" + "#" * hashes
+            if src.startswith(escape, i):
+                k = i + len(escape)
+                if k < n and src[k] == "(":
+                    stack.append(["code", 0])
+                    i = k + 1
+                else:
+                    i = k + 1  # escaped character
+                continue
+            if not multiline and src[i] == "\n":
+                stack.pop()
+            i += 1
+    return "".join(out)
+
+
+def balanced(code):
+    return code.count("{") == code.count("}") and code.count("(") == code.count(")")
+
+
+# The scanner's own test cases: valid Swift that naive stripping gets wrong, and
+# one real imbalance it must still catch.
+SCANNER_CASES = [
+    (True, 'Text("Dial \\(number.replacingOccurrences(of: "(", with: ""))")'),
+    (True, "/* outer /* nested ( */ still comment { */ let x = 1"),
+    (True, 'let s = #"raw ( \\(x) " not closed"#; f(s)'),
+    (True, 'let s = #"raw \\#(f(")")) end"#'),
+    (True, 'let m = """\nmulti ( line \\(g({ 1 }())) "quote"\n"""'),
+    (True, 'let e = "escaped \\" quote (" + "}"'),
+    (False, 'func f() { if x { print("}") }'),
+]
+bad_cases = [src for want, src in SCANNER_CASES if balanced(swift_code(src)) != want]
+check(not bad_cases, "swift scanner self-test", " | ".join(bad_cases))
 
 for swift in sorted((REPO / "SOSolutions").rglob("*.swift")):
     src = swift.read_text()
     rel = swift.relative_to(REPO)
     if re.search(r"^(<{7}|={7}|>{7})( |$)", src, re.M):
         check(False, f"no conflict markers: {rel}")
-    code = strip_swift(src)
-    if code.count("{") != code.count("}") or code.count("(") != code.count(")"):
+    code = swift_code(src)
+    if not balanced(code):
         check(False, f"brackets balance: {rel}", f"{{ {code.count('{')}/{code.count('}')}  ( {code.count('(')}/{code.count(')')}")
 check(True, "swift files scanned for conflict markers and bracket balance")
 
