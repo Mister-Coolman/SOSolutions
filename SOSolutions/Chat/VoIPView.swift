@@ -521,9 +521,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     }
 
     func callDidFailToConnect(call: Call, error: Error) {
+        // Twilio Voice error code (e.g. 20101 invalid token, 31005 server hung up,
+        // 31208 microphone denied): shown so failures can be diagnosed on a device.
+        let code = (error as NSError).code
+        print("APP CALL FAILED TO CONNECT, sid:", call.sid, "code:", code, "error:", error.localizedDescription)
         guard !callEnded else { return }
-        hangUp(status: "Failed to connect")
-        updateStatus("Failed to connect", color: .red)
+        hangUp(status: "Failed to connect (\(code))")
+        updateStatus("Failed to connect (\(code))", color: .red)
     }
 
     // MARK: - NotificationDelegate

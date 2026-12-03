@@ -9,8 +9,8 @@ import Foundation
 
 // Proves to SOSolutions-Server that requests come from a genuine copy of the app
 // (Apple App Attest) and caches the short-lived bearer token the server returns.
-// When App Attest is unavailable (simulator) or disabled on the server, requests
-// fall back to X-App-Key only.
+// When App Attest is unavailable (simulator, build without the entitlement) or
+// disabled on the server, requests fall back to X-App-Key only.
 @MainActor
 final class AppAttestManager {
     static let shared = AppAttestManager()
@@ -26,6 +26,11 @@ final class AppAttestManager {
     private var token: String?
     private var tokenExpiry = Date.distantPast
     private var inFlight: Task<Void, Never>?
+    // After a failed attempt, skip attestation until this time so every server
+    // request (dialing, each reply) doesn't repeat the failing round trips.
+    private var retryAfter = Date.distantPast
+    private let unavailableBackoff: TimeInterval = 15 * 60  // App Attest off (no entitlement / server)
+    private let transientBackoff: TimeInterval = 30         // network or server hiccup
 
     var currentToken: String? {
         tokenExpiry > Date() ? token : nil
@@ -35,6 +40,7 @@ final class AppAttestManager {
     func invalidateToken() {
         token = nil
         tokenExpiry = .distantPast
+        retryAfter = .distantPast
     }
 
     // Ensures a token with at least `refreshMargin` left, if App Attest is available.
@@ -42,6 +48,7 @@ final class AppAttestManager {
         guard DCAppAttestService.shared.isSupported else { return }
 
         if tokenExpiry > Date().addingTimeInterval(refreshMargin) { return }
+        if retryAfter > Date() { return }
 
         if let inFlight {
             await inFlight.value
@@ -51,7 +58,12 @@ final class AppAttestManager {
             do {
                 try await refreshToken()
             } catch {
-                print("App Attest failed: \(error)")
+                // DCError: this build/device can't attest (e.g. no App Attest entitlement).
+                var unavailable = error is DCError
+                if case AttestError.disabledOnServer = error { unavailable = true }
+                let backoff = unavailable ? self.unavailableBackoff : self.transientBackoff
+                self.retryAfter = Date().addingTimeInterval(backoff)
+                print("App Attest failed (retrying in \(Int(backoff)) s): \(error)")
             }
         }
         inFlight = task
