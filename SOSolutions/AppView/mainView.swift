@@ -20,9 +20,10 @@ struct mainView: View {
     
     @FocusState private var isCustomNumberFocused: Bool
     @State private var showContactPicker = false
-    // A number picked from Contacts while another option was selected: switching to
-    // "Custom" clears the field, so the switch fills it from here instead.
-    @State private var numberFromContact: String?
+    // A number to put in the Custom field (picked from Contacts, or the custom number
+    // of the call we just left): switching to "Custom" clears the field, so the switch
+    // fills it from here instead.
+    @State private var pendingCustomNumber: String?
 
     let phoneNumbers = SecretsHelper.getPhoneNumbers()
     private let customOption = "Custom Number"
@@ -118,9 +119,9 @@ struct mainView: View {
                             .font(.title2)
                             .fontWeight(.semibold)
                     } else {
-                        Text("Choose or enter a valid number below.")
+                        Label("Choose or enter a valid number below.", systemImage: "exclamationmark.triangle.fill")
                             .font(.headline)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(.primary)
                     }
                 }
                 .multilineTextAlignment(.center)
@@ -286,19 +287,19 @@ struct mainView: View {
                 } else if phoneNumbers.contains(callNumber) {
                     selectedNumberOption = callNumber
                 } else {
+                    pendingCustomNumber = callNumber
                     selectedNumberOption = customOption
-                    customPhoneNumber = callNumber
                 }
             }
         }
         .onChange(of: selectedNumberOption) { _, newValue in
             if newValue == customOption {
-                customPhoneNumber = numberFromContact ?? ""
+                customPhoneNumber = pendingCustomNumber ?? ""
                 callNumber = customPhoneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
-                let fromContact = numberFromContact != nil
-                numberFromContact = nil
+                let prefilled = pendingCustomNumber != nil
+                pendingCustomNumber = nil
 
-                if !fromContact {
+                if !prefilled {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                         isCustomNumberFocused = true
                     }
@@ -329,7 +330,7 @@ struct mainView: View {
                 if isUsingCustomNumber {
                     customPhoneNumber = number
                 } else {
-                    numberFromContact = number
+                    pendingCustomNumber = number
                     selectedNumberOption = customOption
                 }
             }

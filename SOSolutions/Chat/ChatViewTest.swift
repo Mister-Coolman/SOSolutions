@@ -269,6 +269,9 @@ struct ChatViewTest: View {
             .accessibilityAction {
                 bubbleTapped(message)
             }
+            .accessibilityAction(named: "Copy") {
+                UIPasteboard.general.string = displayText(for: message.wrappedValue)
+            }
 
             if !message.wrappedValue.isUser {
                 Spacer(minLength: 40)
@@ -410,6 +413,12 @@ struct ChatViewTest: View {
         if message.isUser {
             return "You: \(message.text)" + (message.sendFailed ? ". Not delivered." : "")
         }
+        if message.showSimple && message.simpleText == "Simplifying…" {
+            return "Dispatcher: \(message.text). Simplifying."
+        }
+        if message.showSimple && message.simpleText == Self.simplifyFailedText {
+            return "Dispatcher: \(message.text). Couldn't simplify."
+        }
         let shown = displayText(for: message)
         return "Dispatcher: \(shown)" + (shown != message.text ? ". Simplified." : "")
     }
@@ -418,6 +427,7 @@ struct ChatViewTest: View {
         if message.isUser {
             return message.sendFailed ? "Sends it again" : ""
         }
+        if message.simpleText == Self.simplifyFailedText { return "Tries to simplify again" }
         return message.showSimple ? "Shows the original" : "Simplifies the wording"
     }
 
@@ -425,7 +435,21 @@ struct ChatViewTest: View {
     // as it becomes a bubble.
     private func announceDispatcher(_ text: String) {
         guard !text.isEmpty else { return }
-        UIAccessibility.post(notification: .announcement, argument: "Dispatcher: \(text)")
+        announce("Dispatcher: \(text)")
+    }
+
+    // Queued, so a second announcement doesn't cut off one still being read.
+    private func announce(_ text: String) {
+        let queued = NSAttributedString(string: text, attributes: [.accessibilitySpeechQueueAnnouncement: true])
+        UIAccessibility.post(notification: .announcement, argument: queued)
+    }
+
+    // A reply the dispatcher didn't hear: tell VoiceOver users, once per failure.
+    private func markFailed(at index: Int) {
+        guard !messages[index].sendFailed else { return }
+        messages[index].sendFailed = true
+        let words = messages[index].text.split(separator: " ").prefix(6).joined(separator: " ")
+        announce("Not delivered: \(words). Double-tap the message to send it again.")
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
@@ -556,8 +580,7 @@ struct ChatViewTest: View {
                 // New text is an extension of existing — replace rather than append
                 // e.g. "Do you have money" → "Do you have money in the account?"
                 messages[lastIdx].text = cleaned
-                announceDispatcher(String(cleaned.dropFirst(existingNorm.count))
-                    .trimmingCharacters(in: .whitespaces))
+                announceDispatcher(cleaned)
             } else if existingNorm.hasPrefix(cleanedNorm) {
                 // Existing is already a superset — skip this duplicate chunk
                 lastStableTranscript = cleaned
@@ -623,7 +646,7 @@ struct ChatViewTest: View {
             guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
             // Only ever set: a playback failure can arrive (over the WebSocket) before
             // this response, and a 200 must not erase it. deliver() clears it up front.
-            if !ok { messages[i].sendFailed = true }
+            if !ok { markFailed(at: i) }
         }
     }
 
@@ -632,7 +655,7 @@ struct ChatViewTest: View {
     // recent one not already marked (two failures mark two bubbles).
     private func markReplyFailed(_ text: String) {
         guard let i = messages.lastIndex(where: { $0.isUser && $0.text == text && !$0.sendFailed }) else { return }
-        messages[i].sendFailed = true
+        markFailed(at: i)
     }
 
     // MARK: - Image analysis

@@ -102,9 +102,12 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
 - **Accessibility is part of the call flow.** Users may rely on VoiceOver or a braille
   display. Chat bubbles are single VoiceOver elements labeled "Dispatcher:" / "You:" with the
   tap action exposed (`bubbleAccessibilityLabel`, `.accessibilityAction`), and each new
-  dispatcher bubble (or its new words) is announced (`announceDispatcher`). Icon-only buttons
+  dispatcher bubble is announced, queued so announcements don't cut each other off
+  (`announceDispatcher`, `announce`), and so is a reply that wasn't delivered (`markFailed`).
+  Bubbles also offer a "Copy" action. Icon-only buttons
   need an `accessibilityLabel`. Keep these when changing the chat UI.
 - **Contact picker + "Custom" chip:** switching to Custom clears the number field, so a
-  contact picked from another chip goes through `numberFromContact` (`mainView`).
+  contact picked from another chip, or the custom number of the call just left, goes through
+  `pendingCustomNumber` (`mainView`).
 - **Photo model:** `FireworksService.modelName` is the source of truth; keep the README's tech
   table in step when it changes.
