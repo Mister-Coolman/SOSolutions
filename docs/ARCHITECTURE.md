@@ -131,6 +131,13 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
 - **One on-device model for the app.** `LLMEvaluator.shared` is used by every call screen;
   concurrent `load()` calls share one in-flight load. A `generate()` that hangs leaves
   `running` true, and simplify then does nothing until the app is relaunched.
+- **Status vs activity on the call screen.** The status line is always the connection state
+  (`callStatus`); what's happening (the app reading the user's reply aloud, a photo being
+  analyzed, an error) goes in the banner. The server's `speaking` event means *our* reply is
+  playing, not the dispatcher talking. After the call ends, failed replies say "Not
+  delivered" with no retry and aren't buttons.
+- **Home screen numbers:** saved numbers scroll in one row; Custom and Contacts sit on their
+  own row so they're always visible.
 - **Phone numbers:** dial with E.164 (`SecretsHelper.normalizeToE164`), show with
   `SecretsHelper.displayFormat` ("+1 (518) 555-1234"; non-NANP numbers unchanged).
 - **Medical profile:** edits autosave; Cancel restores the profile as it was when the sheet
