@@ -4,8 +4,10 @@ import UIKit
 
 /// Where the caller is, in the forms the call needs.
 struct LocationFix: Equatable {
-    var address: String?          // "123 Main St, Albany, NY 12207"
+    var address: String?          // "123 Main St, Albany, NY 12207", or "Albany, NY" when vague
     var landmark: String?         // "Washington Park"
+    /// Too inaccurate for a street address (e.g. Precise Location off): only the town is given.
+    var addressIsApproximate = false
     var latitude: Double
     var longitude: Double
     var accuracyMeters: Double
@@ -17,7 +19,11 @@ struct LocationFix: Equatable {
     var spoken: String {
         var parts: [String] = []
         if let address {
-            parts.append(landmark.map { "\(address), near \($0)" } ?? address)
+            if addressIsApproximate {
+                parts.append("somewhere in or near \(address)")
+            } else {
+                parts.append(landmark.map { "\(address), near \($0)" } ?? address)
+            }
         }
         parts.append("GPS latitude \(Self.degrees(latitude)) \(latitude >= 0 ? "north" : "south"), "
             + "longitude \(Self.degrees(longitude)) \(longitude >= 0 ? "east" : "west"), "
@@ -55,36 +61,43 @@ struct LocationFix: Equatable {
 final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObject {
     /// Location permission is off: the call screen tells the user to say where they are.
     @Published private(set) var isDenied = false
+    /// Denied by the user (not restricted): Settings can turn it back on.
+    @Published private(set) var canTurnOn = false
 
     private let manager = CLLocationManager()
-    private let geocoder = CLGeocoder()
-    private var waiters: [(onCoordinates: (LocationFix) -> Void, completion: (LocationFix?) -> Void)] = []
+    private var waiters: [Waiter] = []
     private var best: CLLocation?
     private var isUpdating = false
+    private var startedAt = Date.distantPast
     private var deadline: DispatchWorkItem?
 
     /// Stop early at this accuracy; otherwise take the best fix after `maxWait`.
     private let goodEnoughMeters: CLLocationAccuracy = 20
     private let maxWait: TimeInterval = 3.5
+    /// Worse than this, a reverse-geocoded street is likely wrong: give the town only.
+    private let streetAddressMaxMeters: CLLocationAccuracy = 100
+    /// Info.plist NSLocationTemporaryUsageDescriptionDictionary key.
+    private let fullAccuracyPurposeKey = "EmergencyCall"
 
     override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
         isDenied = [.denied, .restricted].contains(manager.authorizationStatus)
+        canTurnOn = manager.authorizationStatus == .denied
     }
 
     func requestFix(onCoordinates: @escaping (LocationFix) -> Void = { _ in },
                     completion: @escaping (LocationFix?) -> Void) {
         waiters.append((onCoordinates, completion))
-        guard !isUpdating else { return } // joins the fix already being taken
+        guard !isUpdating else { return } // joins the fix already being taken (or geocoded)
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization() // continues in didChangeAuthorization
         case .authorizedWhenInUse, .authorizedAlways:
             start()
         default:
-            finish(nil)
+            finishAll(nil)
         }
     }
 
@@ -97,6 +110,11 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
     private func start() {
         isUpdating = true
         best = nil
+        startedAt = Date()
+        // Precise Location off: ask for it for this call (the fix goes ahead either way).
+        if manager.accuracyAuthorization == .reducedAccuracy {
+            manager.requestTemporaryFullAccuracyAuthorization(withPurposeKey: fullAccuracyPurposeKey)
+        }
         manager.startUpdatingLocation()
         let work = DispatchWorkItem { [weak self] in self?.stopAndGeocode() }
         deadline = work
@@ -105,55 +123,76 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
 
     private func stopAndGeocode() {
         guard isUpdating else { return }
-        isUpdating = false
         deadline?.cancel()
         deadline = nil
         manager.stopUpdatingLocation()
 
+        // These waiters get this fix; a request made while it's geocoded starts afresh.
+        let batch = waiters
+        waiters = []
+        isUpdating = false
+
         guard let location = best else {
-            finish(nil)
+            finish(batch, nil)
             return
         }
-        var fix = LocationFix(
+        let accuracy = max(location.horizontalAccuracy, 0)
+        let coordinatesOnly = LocationFix(
             address: nil, landmark: nil,
             latitude: location.coordinate.latitude,
             longitude: location.coordinate.longitude,
-            accuracyMeters: max(location.horizontalAccuracy, 0)
+            accuracyMeters: accuracy
         )
-        for waiter in waiters { waiter.onCoordinates(fix) }
+        for waiter in batch { waiter.onCoordinates(coordinatesOnly) }
 
-        geocoder.reverseGeocodeLocation(location) { [weak self] placemarks, _ in
+        let approximate = accuracy > streetAddressMaxMeters
+        // A new geocoder per lookup: one CLGeocoder runs one request at a time.
+        CLGeocoder().reverseGeocodeLocation(location) { [weak self] placemarks, _ in
+            var resolved = coordinatesOnly
             if let p = placemarks?.first {
-                let street = [p.subThoroughfare, p.thoroughfare].compactMap { $0 }.joined(separator: " ")
-                let stateZip = [p.administrativeArea, p.postalCode].compactMap { $0 }.joined(separator: " ")
-                let parts = [street, p.locality ?? "", stateZip].filter { !$0.isEmpty }
-                fix.address = parts.isEmpty ? nil : parts.joined(separator: ", ")
-                fix.landmark = p.areasOfInterest?.first
+                let street = approximate ? ""
+                    : [p.subThoroughfare, p.thoroughfare].compactMap { $0 }.joined(separator: " ")
+                let state = approximate ? p.administrativeArea
+                    : [p.administrativeArea, p.postalCode].compactMap { $0 }.joined(separator: " ")
+                let parts = [street, p.locality ?? "", state ?? ""].filter { !$0.isEmpty }
+                resolved.address = parts.isEmpty ? nil : parts.joined(separator: ", ")
+                resolved.addressIsApproximate = approximate
+                resolved.landmark = approximate ? nil : p.areasOfInterest?.first
             }
-            DispatchQueue.main.async { self?.finish(fix) }
+            let result = resolved
+            DispatchQueue.main.async { self?.finish(batch, result) }
         }
     }
 
-    private func finish(_ fix: LocationFix?) {
-        let current = waiters
+    private typealias Waiter = (onCoordinates: (LocationFix) -> Void, completion: (LocationFix?) -> Void)
+
+    private func finish(_ batch: [Waiter], _ fix: LocationFix?) {
+        for waiter in batch { waiter.completion(fix) }
+    }
+
+    private func finishAll(_ fix: LocationFix?) {
+        let batch = waiters
         waiters = []
-        for waiter in current { waiter.completion(fix) }
+        finish(batch, fix)
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         isDenied = [.denied, .restricted].contains(manager.authorizationStatus)
+        canTurnOn = manager.authorizationStatus == .denied
         switch manager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways:
             if !waiters.isEmpty && !isUpdating { start() }
         case .denied, .restricted:
-            finish(nil)
+            finishAll(nil)
         default:
             break
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        for location in locations where location.horizontalAccuracy >= 0 {
+        // Skip the cached fix iOS hands over first: it can be hours old yet look accurate.
+        for location in locations
+        where location.horizontalAccuracy >= 0 && location.timestamp > startedAt.addingTimeInterval(-2) {
             if best == nil || location.horizontalAccuracy < best!.horizontalAccuracy {
                 best = location
             }
@@ -164,8 +203,14 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        let code = (error as? CLError)?.code
         // kCLErrorLocationUnknown is temporary: keep waiting for the deadline.
-        if (error as? CLError)?.code == .locationUnknown { return }
-        if isUpdating { stopAndGeocode() } else { finish(nil) }
+        if code == .locationUnknown { return }
+        if isUpdating {
+            stopAndGeocode()
+        } else if code == .denied {
+            finishAll(nil)
+        }
+        // Otherwise (e.g. while the permission prompt is up) the request stays pending.
     }
 }

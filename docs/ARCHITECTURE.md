@@ -76,6 +76,14 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   dispatcher answers. "Send my location" takes a fresh fix; "Send home address" appears only
   when there's no current fix, and says it isn't the current location. Never substitute the
   home address silently: a wrong location is worse than none.
+  - `LocationManager` ignores fixes from before the lookup started (iOS hands over a cached,
+    possibly hours-old fix first), and above 100 m accuracy (e.g. Precise Location off)
+    gives the town only, not a guessed street. With reduced accuracy it asks for temporary
+    full accuracy (`NSLocationTemporaryUsageDescriptionDictionary`, key `EmergencyCall`, in
+    `Info.plist`).
+  - A late location is sent after the server's intro (when speaking stops, or 10 s after
+    the answer), never before it. "Location sent" appears only once delivery succeeded;
+    a failed location message is retried once automatically.
 
 - **Cloud sessions can't build.** Linux VM, no Swift. Changes from the cloud are unverified
   until someone builds on a Mac.

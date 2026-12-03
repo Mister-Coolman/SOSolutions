@@ -148,6 +148,8 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         currentSessionId = sessionId
         pendingPhoneNumber = trimmed
         calleeCallSid = nil
+        // The location state (introLocation, locationRequestedAt) is per call screen:
+        // Try again makes a new manager. Reset it here if this is ever reused to redial.
         pstnRequested = false
         pstnWaitWork?.cancel()
         pstnWaitWork = nil
@@ -231,6 +233,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         }
 
         isEnding = true
+        // Still waiting for the location: the dispatcher was never dialed, so don't.
+        pstnWaitWork?.cancel()
+        pstnWaitWork = nil
         updateStatus("Ending call…", color: .orange)
 
         postToServer(url, body: [
@@ -342,7 +347,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     }
 
     private func startPSTNLegIfNeeded() {
-        guard !pstnRequested, !callEnded else { return }
+        guard !pstnRequested, !callEnded, !isEnding else { return }
         guard let sessionId = currentSessionId,
               let phoneNumber = pendingPhoneNumber,
               let url = URL(string: startSessionEndpoint) else {
