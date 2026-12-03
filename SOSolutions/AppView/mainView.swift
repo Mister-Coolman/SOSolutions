@@ -20,6 +20,10 @@ struct mainView: View {
     
     @FocusState private var isCustomNumberFocused: Bool
     @State private var showContactPicker = false
+    // A number to put in the Custom field (picked from Contacts, or the custom number
+    // of the call we just left): switching to "Custom" clears the field, so the switch
+    // fills it from here instead.
+    @State private var pendingCustomNumber: String?
 
     let phoneNumbers = SecretsHelper.getPhoneNumbers()
     private let customOption = "Custom Number"
@@ -75,6 +79,7 @@ struct mainView: View {
                         .font(.system(size: 64))
                         .foregroundColor(.red)
                 }
+                .accessibilityLabel("Medical history")
             }
             .padding()
             .overlay(
@@ -102,9 +107,28 @@ struct mainView: View {
                         .foregroundStyle(Color.white)
                 }
             }
+            .accessibilityLabel("Call")
+            .accessibilityHint("Asks you to confirm before calling")
             
             // YES/NO Buttons
             if showYesNo {
+                // Say what YES confirms, or why it can't be pressed yet.
+                Group {
+                    if isValidCallNumber {
+                        Text("Call \(normalizedCallNumber)?")
+                            .font(.title2)
+                            .fontWeight(.semibold)
+                    } else {
+                        Label("Choose or enter a valid number below.", systemImage: "exclamationmark.triangle.fill")
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(.top, 24)
+                .padding(.horizontal, 20)
+                .transition(.opacity)
+
                 HStack(spacing: 32) {
                     Button {
                         callNumber = normalizedCallNumber
@@ -140,7 +164,7 @@ struct mainView: View {
                             .cornerRadius(32)
                     }
                 }
-                .padding(.top, 24)
+                .padding(.top, 16)
                 .padding(.horizontal, 20)
                 .transition(.opacity)
             }
@@ -263,18 +287,22 @@ struct mainView: View {
                 } else if phoneNumbers.contains(callNumber) {
                     selectedNumberOption = callNumber
                 } else {
+                    pendingCustomNumber = callNumber
                     selectedNumberOption = customOption
-                    customPhoneNumber = callNumber
                 }
             }
         }
         .onChange(of: selectedNumberOption) { _, newValue in
             if newValue == customOption {
-                customPhoneNumber = ""
-                callNumber = ""
-                
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                    isCustomNumberFocused = true
+                customPhoneNumber = pendingCustomNumber ?? ""
+                callNumber = customPhoneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+                let prefilled = pendingCustomNumber != nil
+                pendingCustomNumber = nil
+
+                if !prefilled {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        isCustomNumberFocused = true
+                    }
                 }
             } else {
                 isCustomNumberFocused = false
@@ -299,8 +327,12 @@ struct mainView: View {
         }
         .background(
             ContactPickerRepresentable(isPresented: $showContactPicker) { number in
-                customPhoneNumber = number
-                selectedNumberOption = customOption
+                if isUsingCustomNumber {
+                    customPhoneNumber = number
+                } else {
+                    pendingCustomNumber = number
+                    selectedNumberOption = customOption
+                }
             }
             .frame(width: 0, height: 0)
         )

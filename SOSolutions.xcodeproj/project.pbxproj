@@ -318,10 +318,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SOSolutions/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "";
-				INFOPLIST_KEY_NSCameraUsageDescription = "This app needs camera access to do stuff.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "SOSolutions uses the camera so you can photograph your surroundings and get a description you can send to the dispatcher.";
 				INFOPLIST_KEY_NSContactsUsageDescription = "SOSolutions uses your contacts so you can quickly select a number to call.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Your location is shared with the 911 dispatcher to help them locate you quickly.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app needs microphone access to record speech.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "SOSolutions uses the microphone to connect your emergency call, so the dispatcher can hear sounds around you.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -357,10 +357,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SOSolutions/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "";
-				INFOPLIST_KEY_NSCameraUsageDescription = "This app needs camera access to do stuff.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "SOSolutions uses the camera so you can photograph your surroundings and get a description you can send to the dispatcher.";
 				INFOPLIST_KEY_NSContactsUsageDescription = "SOSolutions uses your contacts so you can quickly select a number to call.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Your location is shared with the 911 dispatcher to help them locate you quickly.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app needs microphone access to record speech.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "SOSolutions uses the microphone to connect your emergency call, so the dispatcher can hear sounds around you.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
