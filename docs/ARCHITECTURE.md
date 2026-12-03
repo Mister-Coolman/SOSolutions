@@ -21,7 +21,7 @@ file current: update it in any PR that changes structure.
 | [`SOSolutions/LLMEvaluator.swift`](../SOSolutions/LLMEvaluator.swift) | On-device simplifier (MLX, `LLMRegistry.qwen2_5_1_5b`, downloaded on first use) |
 | [`SOSolutions/AppAttestManager.swift`](../SOSolutions/AppAttestManager.swift) | App Attest key + 4-hour bearer token for server requests |
 | [`SOSolutions/SecretsHelper.swift`](../SOSolutions/SecretsHelper.swift) | Config from xcconfig/Info.plist (`SERVER_BASE_URL`, `APP_API_KEY`, `PHONE_NUMBERS`), E.164 normalization, `serverRequest(url:)` (adds auth headers) |
-| `SOSolutions/Info.plist`, `*.entitlements` | Usage descriptions live mostly in build settings (`INFOPLIST_KEY_*`); both entitlements files set the App Attest environment to `development` (see Sharp edges) |
+| `SOSolutions/Info.plist`, `*.entitlements` | Usage descriptions live mostly in build settings (`INFOPLIST_KEY_*`); App Attest is in Release (`production`) but not Debug (see Sharp edges) |
 | `ConfigExamples/` | Templates for the gitignored `SOSolutions/Configs/*.xcconfig` |
 | `SOSolutionsTests/`, `SOSolutionsUITests/` | Xcode templates only; no real tests |
 
@@ -88,10 +88,16 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
 - **xcconfig comments:** `//` starts a comment, so URLs are written `https:/$()/host`.
 - **Simulators lack App Attest;** they send only `X-App-Key` and stop working if the server
   requires attestation.
-- **App Attest environment:** both `SOSolutions.entitlements` (Release) and
-  `SOSolutionsDebug.entitlements` say `development`. Apple is documented to use the production
-  environment for App Store/TestFlight builds regardless (not confirmed for this app); Xcode
-  builds attest in development, which the server accepts only with
-  `APP_ATTEST_ALLOW_DEVELOPMENT=true`. Don't "fix" the Release file without checking.
+- **Free personal team; App Attest is Release-only.** The project is developed on a free
+  personal team (`DEVELOPMENT_TEAM` in `project.pbxproj` is the author's own team ID, not a
+  paid one), and personal teams can't sign the App Attest capability. So
+  `SOSolutionsDebug.entitlements` has no App Attest key and `SOSolutions.entitlements` (Release)
+  keeps it as `production` for a future paid team. Debug builds fail attestation at runtime;
+  `AppAttestManager` backs off 15 min and requests carry only `X-App-Key`. Don't add the
+  capability back to Debug, and the server must not require attestation, until there's a paid
+  team (README "App Attest").
+- **Twilio "Failed to connect (code)"** shows the Voice SDK error code. 20103 means the
+  server's `TWILIO_API_KEY` doesn't match `TWILIO_ACCOUNT_SID`, or the account is suspended or
+  out of funds.
 - **README drift:** the README's tech stack says photo descriptions use Qwen 3.6 Plus;
   `FireworksService.modelName` is the source of truth.

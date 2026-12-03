@@ -26,6 +26,8 @@ Notes:
   scheme. The build/test commands above have not been run from this repo's docs; confirm
   them on a Mac and fix this table.
 - Building needs the gitignored `SOSolutions/Configs/*.xcconfig` (see README "Set up the app").
+- Signing uses a **free personal team**: no App Attest in Debug, no TestFlight/App Store. Don't
+  commit local team or bundle-ID changes to `project.pbxproj`.
 
 ## Work loop
 
