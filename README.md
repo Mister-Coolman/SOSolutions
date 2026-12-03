@@ -102,17 +102,23 @@ The backend lives in [SOSolutions-Server](https://github.com/Mister-Coolman/SOSo
 
    `//` starts a comment in `.xcconfig` files, so write URLs as `https:/$()/host`.
 
-4. Select your development team and bundle identifier under **Signing & Capabilities**, choose your device, and build and run.
+4. Under **Signing & Capabilities**, select your development team (a free personal team works) and, if Xcode says the bundle identifier is taken, change it to something unique such as `com.<yourname>.sosolutions` (don't commit the team or bundle identifier changes in `project.pbxproj`). Choose your device, and build and run. With a free team, the app must be reinstalled from Xcode every 7 days.
 
 5. Grant the permissions needed for the features you use, including microphone, camera, and location access. The on-device model downloads when first loaded; the app displays its download status.
 
 ### App Attest
 
-The app uses [App Attest](https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity) to prove to the server that requests come from a genuine copy of the app. `AppAttestManager` attests a device key once per install, then gets a 4-hour bearer token that `SecretsHelper.serverRequest(url:)` attaches to every server request.
+The app has code for [App Attest](https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity), which proves to the server that requests come from a genuine copy of the app: `AppAttestManager` attests a device key once per install, then gets a 4-hour bearer token that `SecretsHelper.serverRequest(url:)` attaches to every server request.
 
-- Enable the **App Attest** capability for the `SOSolutions.SOSolutions` App ID in the Apple Developer portal. The entitlements files already set `development` (Debug) and `production` (Release).
-- Simulators don't support App Attest and send only `X-App-Key`. They stop working if the server sets `REQUIRE_APP_ATTEST=true`.
-- Server setup is in the [server README](https://github.com/Mister-Coolman/SOSolutions-Server#app-attest).
+**It is switched off in Debug builds** (what Xcode's Run uses), so a free personal team can run the app on a device: personal teams can't sign an app with the App Attest capability. `SOSolutionsDebug.entitlements` therefore has no App Attest key. Attestation then fails at runtime, `AppAttestManager` logs `App Attest failed (retrying in 900 s): …` once and skips it for 15 minutes, and requests carry only `X-App-Key`. The server you point the app at must not set `REQUIRE_APP_ATTEST=true` (use your own server instance if a shared one requires it).
+
+**Release builds keep it** (`SOSolutions.entitlements`, environment `production`). Archiving for TestFlight or the App Store needs a paid Apple Developer Program team anyway; with a free team, build and run Debug only.
+
+To turn it on in Debug once you have a paid team:
+
+1. Add the key back to `SOSolutionsDebug.entitlements` (Xcode: **Signing & Capabilities** → **+ Capability** → **App Attest**), environment `development`.
+2. Set up the server side as described in the [server README](https://github.com/Mister-Coolman/SOSolutions-Server#app-attest). Debug builds attest in the development environment, which the server accepts only with `APP_ATTEST_ALLOW_DEVELOPMENT=true`.
+3. Only then consider `REQUIRE_APP_ATTEST=true`. Simulators never support App Attest and stop working when it is required.
 
 ## Project structure
 
