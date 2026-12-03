@@ -16,7 +16,7 @@ Server-side Deepgram settings: `nova-2-phonecall`, interim results, `endpointing
 | --- | --- |
 | `onTranscriptionUpdate` handler in `startCall()` (≈ line 398) | Cleans text, updates the preview, restarts the silence timer |
 | `isFinal` from Deepgram | **Main commit path:** `commitTranscript(force: true)` immediately |
-| `silenceTimer` (2.5 s) | Interim text only: no new text for 2.5 s → `commitTranscript(force: false)`. Not started for text under 6 chars, so short replies arrive only via `isFinal` |
+| `silenceTimer` (2.5 s) | Interim text only: no new text for 2.5 s → `commitTranscript(force: false)`. Not started for text under 6 chars, so short replies arrive only via `isFinal` (or the commit at call end) |
 | `commitTranscript(force:)` | Turns the preview into a dispatcher bubble; merges into the last bubble if it was < 5.0 s ago |
 | `cleanedTranscriptPreview` | Normalizes whitespace etc. |
 | `shouldShowLiveTranscript` (≥ 6 chars) / `shouldCommitTranscript` (≥ 12 chars) | Filters noise; `force: true` (final results) bypasses the commit threshold |
@@ -25,7 +25,8 @@ Server-side Deepgram settings: `nova-2-phonecall`, interim results, `endpointing
 
 - Add timers to `RunLoop.main` in `.common` mode so they fire while scrolling, and invalidate
   them when a new update arrives.
-- **Call end keeps the last words:** `onChange(of: voiceManager.callEnded)` invalidates
+- **Call end keeps the last words** (visible when the dispatcher hangs up or the call fails;
+  after the user's own hang-up the screen closes): `onChange(of: voiceManager.callEnded)` invalidates
   `silenceTimer` and commits the pending preview with `force: true`; text that arrives after
   the call ended is committed straight away instead of starting a timer. Keep both if you
   restructure the handler.

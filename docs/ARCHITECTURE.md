@@ -38,7 +38,7 @@ mainView (confirm) ─► rootView.inChat = true ─► ChatViewTest.onAppear �
        └─ makeCall(to:): WS /app?sessionId + "register"; TwilioVoiceSDK.connect(sessionId)
             └─ callDidConnect → POST /start-session (dial dispatcher)
 WS messages ─► handleWebSocketMessage:
-  transcription(transcript, isFinal) ─► onTranscriptionUpdate ─► preview; commitTranscript on final or 2.5 s silence
+  transcription(transcript, isFinal) ─► onTranscriptionUpdate ─► preview; commitTranscript on final, 2.5 s silence, or call end
   speaking      ─► onSpeakingStateChange (banner); error + reason announcement-failed ─► onReplyFailed ─► bubble "Not delivered"
   call-status / conference / server(registered) ─► status text, dispatcherConnected, hangUp on final states
   call-ending   ─► hangUp()
