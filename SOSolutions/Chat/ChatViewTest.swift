@@ -674,7 +674,9 @@ struct ChatViewTest: View {
     private func newWords(in text: String, after count: Int) -> String {
         guard count < text.count else { return "" }
         var start = text.index(text.startIndex, offsetBy: count)
-        while start > text.startIndex, !text[text.index(before: start)].isWhitespace {
+        // Walk back only when the new text starts inside a word (no space on either side).
+        while start > text.startIndex, !text[start].isWhitespace,
+              !text[text.index(before: start)].isWhitespace {
             start = text.index(before: start)
         }
         return String(text[start...]).trimmingCharacters(in: .whitespaces)
