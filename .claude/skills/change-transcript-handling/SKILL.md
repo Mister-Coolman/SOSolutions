@@ -7,8 +7,10 @@ description: Change how dispatcher speech appears in the call screen (live previ
 
 All of it is in `SOSolutions/Chat/ChatViewTest.swift`; the server only sends
 `{"type":"transcription","transcript":…,"isFinal":bool,"role","callSid","confidence"}`
-messages (`TwilioVoiceManager` reads `transcript` and `isFinal`) (Deepgram `nova-2-phonecall`, interim results,
-`endpointing` 1500 ms, `utterances`; see the server's `docs/ARCHITECTURE.md`).
+messages; `TwilioVoiceManager` reads `transcript` and `isFinal`.
+
+Server-side Deepgram settings: `nova-2-phonecall`, interim results, `endpointing` 1500 ms,
+`utterances` (see the server's `docs/ARCHITECTURE.md`).
 
 | Piece | What it does |
 | --- | --- |

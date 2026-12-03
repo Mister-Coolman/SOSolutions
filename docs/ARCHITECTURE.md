@@ -70,8 +70,9 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
 - **No shared Xcode scheme** is committed; `xcodebuild -scheme` depends on a locally
   auto-created one.
 - **File-system-synchronized groups:** every file under `SOSolutions/` is compiled or bundled
-  automatically, except the target's `membershipExceptions` (currently `Info.plist`); there are no per-file entries in `project.pbxproj`. Deleting a file removes
-  it from the build; adding a stray image ships it in the app.
+  automatically, except the target's `membershipExceptions` (currently `Info.plist`); there
+  are no per-file entries in `project.pbxproj`. Deleting a file removes it from the build;
+  adding a stray image ships it in the app.
 - **Swift settings:** Swift 5 language mode, `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`,
   approachable concurrency on, iOS 26.2 deployment target. Types are main-actor by default.
 - **`fullScreenCover` (camera) can fire the call screen's `onDisappear`.** Never end the call
