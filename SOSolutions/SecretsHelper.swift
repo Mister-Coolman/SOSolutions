@@ -34,6 +34,18 @@ struct SecretsHelper {
         return candidate
     }
 
+    // For display only (dial with the E.164 form): "+15185551234" -> "+1 (518) 555-1234".
+    // Other numbers are shown as they are.
+    static func displayFormat(_ number: String) -> String {
+        let digits = Array(number.dropFirst(2))
+        guard number.hasPrefix("+1"), digits.count == 10, digits.allSatisfy(\.isNumber) else {
+            return number
+        }
+        let s = String(digits)
+        let area = s.prefix(3), mid = s.dropFirst(3).prefix(3), last = s.suffix(4)
+        return "+1 (\(area)) \(mid)-\(last)"
+    }
+
     static func getPhoneNumbers() -> [String] {
         guard let numbersString = Bundle.main.object(forInfoDictionaryKey: "PHONE_NUMBERS") as? String else {
             print("PHONE_NUMBERS not found in Info.plist")

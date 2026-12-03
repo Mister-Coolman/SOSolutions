@@ -15,6 +15,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     @Published private(set) var callEnded: Bool = false
     /// True once the dispatcher has answered; replies can't be heard before that.
     @Published private(set) var dispatcherConnected: Bool = false
+    /// The call ended before the dispatcher answered, and not because the user hung up
+    /// (couldn't start, couldn't connect, busy, no answer). The screen offers Try again.
+    @Published private(set) var callFailed: Bool = false
 
     // MARK: - Chat screen callbacks
     // Transcription updates: (text, isFinal)
@@ -139,6 +142,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         reconnectAttempt = 0
         isEnding = false
         callEnded = false
+        callFailed = false
         dispatcherConnected = false
 
         connectWebSocket(sessionId: sessionId)
@@ -180,6 +184,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         callCancelled = true
         hangUpTimeout?.cancel()
         hangUpTimeout = nil
+        if !callEnded && !isEnding && !dispatcherConnected {
+            callFailed = true
+        }
         activeCall?.disconnect()
         activeCall = nil
         currentSessionId = nil
@@ -201,6 +208,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         guard let sessionId = currentSessionId,
               activeCall != nil,
               let url = URL(string: endCallEndpoint) else {
+            isEnding = true // the user's own hang-up, not a failed call
             hangUp()
             return
         }

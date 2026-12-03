@@ -53,6 +53,7 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
 | `isConnected` | The app's own Twilio leg is up (not the dispatcher) |
 | `dispatcherConnected` | Dispatcher answered: `call-status in-progress`, `participant-join callee-*`, `registered.calleeJoined`, or first transcript. Gates Send. |
 | `callEnded` | Call is over for any reason; the call screen closes on it only after a user hang-up |
+| `callFailed` | Call ended before the dispatcher answered and not by the user's hang-up (set in `hangUp()` when `!isEnding && !dispatcherConnected`). The call screen shows "Couldn't connect" with Try again; `rootView` bumps `callAttempt`, and `.id(callAttempt)` rebuilds `ChatViewTest` with a fresh manager that dials again |
 | `currentSessionId` | Cleared by `hangUp()`; async callbacks compare against it so stale ones are ignored |
 
 ## Tests and verification
@@ -118,6 +119,16 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
   by `dispatcherConnected` so a late Twilio event can't overwrite "Connected to dispatcher".
   A failure before the call starts (token, setup, no number) goes through `failBeforeCall`,
   which ends the call so the screen shows the error and a Close button.
+- **iOS 26 dialogs and colors.** `confirmationDialog` renders as a popover and drops its
+  `.cancel` button, so the hang-up confirmation is an `.alert`. In light mode
+  `secondarySystemBackground` is the same grey as the `systemGroupedBackground` screen; use
+  `secondarySystemGroupedBackground` for cards and dispatcher bubbles on it.
+- **Very large text on the call screen.** The header switches to a stacked layout when
+  `dynamicTypeSize.isAccessibilitySize` and is capped at `.accessibility2`; the photo
+  suggestion is a scroll view capped at 140 pt. Anything placed outside the message list's
+  `ScrollView` must have a height cap, or it can push hang-up and the message box off screen.
+- **Phone numbers:** dial with E.164 (`SecretsHelper.normalizeToE164`), show with
+  `SecretsHelper.displayFormat` ("+1 (518) 555-1234"; non-NANP numbers unchanged).
 - **Medical profile:** edits autosave; Cancel restores the profile as it was when the sheet
   opened. `dateOfBirthSet` is false until the user picks a date in the picker (showing it
   with a placeholder date doesn't count; older saved files decode as

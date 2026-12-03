@@ -121,9 +121,17 @@ struct mainView: View {
                 // Say what YES confirms, or why it can't be pressed yet.
                 Group {
                     if isValidCallNumber {
-                        Text("Call \(normalizedCallNumber)?")
-                            .font(.title2)
-                            .fontWeight(.semibold)
+                        // The number on one line, shrinking if needed: broken mid-digits it
+                        // can be misread just before the user confirms.
+                        VStack(spacing: 2) {
+                            Text("Call")
+                            Text(SecretsHelper.displayFormat(normalizedCallNumber) + "?")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
+                        }
+                        .font(.title2)
+                        .fontWeight(.semibold)
+                        .accessibilityElement(children: .combine)
                     } else {
                         Label("Choose or enter a valid number below.", systemImage: "exclamationmark.triangle.fill")
                             .font(.headline)
@@ -199,7 +207,7 @@ struct mainView: View {
                                         Image(systemName: "pencil")
                                             .font(.footnote.weight(.medium))
                                     }
-                                    Text(option == customOption ? "Custom" : option)
+                                    Text(option == customOption ? "Custom" : SecretsHelper.displayFormat(option))
                                         .font(.subheadline.weight(.medium))
                                         .lineLimit(1)
                                 }
@@ -282,7 +290,7 @@ struct mainView: View {
                                 .foregroundStyle(.red)
                                 .padding(.horizontal, 4)
                         } else if needsNormalizationPreview {
-                            Text("Will dial: \(normalizedCallNumber)")
+                            Text("Will dial: \(SecretsHelper.displayFormat(normalizedCallNumber))")
                                 .fixedSize(horizontal: false, vertical: true)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
