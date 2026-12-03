@@ -1,0 +1,96 @@
+# Architecture map
+
+Where things live in the iOS app and what to watch out for. The [README](../README.md)
+covers features, setup and the overall system diagram; the server's own
+`docs/ARCHITECTURE.md` (in `Mister-Coolman/SOSolutions-Server`) maps the backend. Keep this
+file current: update it in any PR that changes structure.
+
+## Modules
+
+| Path | Owns |
+| --- | --- |
+| [`SOSolutions/SOSolutionsApp.swift`](../SOSolutions/SOSolutionsApp.swift) | `@main`; shows `rootView` |
+| [`SOSolutions/Root/rootView.swift`](../SOSolutions/Root/rootView.swift) | Switches between home (`mainView`) and the call screen (`ChatViewTest`) via `inChat` |
+| [`SOSolutions/AppView/mainView.swift`](../SOSolutions/AppView/mainView.swift) | Home: welcome name, number selection (presets, custom, contacts), call confirmation |
+| [`SOSolutions/AppView/MedicalHistoryView.swift`](../SOSolutions/AppView/MedicalHistoryView.swift) | `MedicalProfile` model + editor; `MedicalProfile.loadSaved()` reads `medicalProfile.json` |
+| [`SOSolutions/AppView/ContactPickerView.swift`](../SOSolutions/AppView/ContactPickerView.swift) | System contact picker wrapper |
+| [`SOSolutions/Chat/ChatViewTest.swift`](../SOSolutions/Chat/ChatViewTest.swift) | **The call screen** (despite the name): messages, live transcript, composer, simplify, photo suggestions, hang-up |
+| [`SOSolutions/Chat/VoIPView.swift`](../SOSolutions/Chat/VoIPView.swift) | `TwilioVoiceManager`: token, Twilio Voice SDK call, `/app` WebSocket, server POSTs, call state (`callEnded`, `dispatcherConnected`) |
+| [`SOSolutions/Chat/LocationManager.swift`](../SOSolutions/Chat/LocationManager.swift) | One-shot location → address string (empty when unavailable) |
+| [`SOSolutions/Camera Testing/`](../SOSolutions/Camera%20Testing/) | **Production code** despite the folder name: `CameraPicker` and `FireworksService` (photo → 3 suggestions via the server) |
+| [`SOSolutions/LLMEvaluator.swift`](../SOSolutions/LLMEvaluator.swift) | On-device simplifier (MLX, `LLMRegistry.qwen2_5_1_5b`, downloaded on first use) |
+| [`SOSolutions/AppAttestManager.swift`](../SOSolutions/AppAttestManager.swift) | App Attest key + 4-hour bearer token for server requests |
+| [`SOSolutions/SecretsHelper.swift`](../SOSolutions/SecretsHelper.swift) | Config from xcconfig/Info.plist (`SERVER_BASE_URL`, `APP_API_KEY`, `PHONE_NUMBERS`), E.164 normalization, `serverRequest(url:)` (adds auth headers) |
+| `SOSolutions/Info.plist`, `*.entitlements` | Usage descriptions live mostly in build settings (`INFOPLIST_KEY_*`); both entitlements files set the App Attest environment to `development` (see Sharp edges) |
+| `ConfigExamples/` | Templates for the gitignored `SOSolutions/Configs/*.xcconfig` |
+| `SOSolutionsTests/`, `SOSolutionsUITests/` | Xcode templates only; no real tests |
+
+Packages (Swift Package Manager): `twilio-voice-ios` (product `TwilioVoice`) and
+`mlx-swift-examples` (`MLXLLM` etc.). Versions are pinned in
+`SOSolutions.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
+
+## Data flow of a call
+
+```text
+mainView (confirm) ─► rootView.inChat = true ─► ChatViewTest.onAppear ─► startCall()
+  ├─ MedicalProfile.loadSaved() → callback number; LocationManager → address
+  └─ TwilioVoiceManager.fetchToken()  (AppAttest authorize → GET /token)
+       └─ makeCall(to:): WS /app?sessionId + "register"; TwilioVoiceSDK.connect(sessionId)
+            └─ callDidConnect → POST /start-session (dial dispatcher)
+WS messages ─► handleWebSocketMessage:
+  transcription(transcript, isFinal) ─► onTranscriptionUpdate ─► preview; commitTranscript on final or 2.5 s silence
+  speaking      ─► onSpeakingStateChange (banner)
+  call-status / conference / server(registered) ─► status text, dispatcherConnected, hangUp on final states
+  call-ending   ─► hangUp()
+Composer ─► deliver() ─► speak() ─► POST /speak  (409/fail → bubble marked "Not delivered", tap to retry)
+Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "call-ending" (45 s fallback) ─► callEnded ─► leave screen
+```
+
+## State that matters (`TwilioVoiceManager`)
+
+| Property | Meaning |
+| --- | --- |
+| `isConnected` | The app's own Twilio leg is up (not the dispatcher) |
+| `dispatcherConnected` | Dispatcher answered: `call-status in-progress`, `participant-join callee-*`, `registered.calleeJoined`, or first transcript. Gates Send. |
+| `callEnded` | Call is over for any reason; the call screen closes on it only after a user hang-up |
+| `currentSessionId` | Cleared by `hangUp()`; async callbacks compare against it so stale ones are ignored |
+
+## Tests and verification
+
+- No real unit or UI tests.
+- [`.claude/skills/verify-change/static-checks.py`](../.claude/skills/verify-change/static-checks.py):
+  plist parsing, `project.pbxproj` structure (every referenced object ID defined), bracket
+  balance and conflict markers in Swift files, diff hygiene. Runs anywhere; no compile.
+- Compiling and running need Xcode on a Mac. Calls, camera and App Attest need a real device.
+
+## Sharp edges
+
+- **Cloud sessions can't build.** Linux VM, no Swift. Changes from the cloud are unverified
+  until someone builds on a Mac.
+- **No shared Xcode scheme** is committed; `xcodebuild -scheme` depends on a locally
+  auto-created one.
+- **File-system-synchronized groups:** every file under `SOSolutions/` is compiled or bundled
+  automatically, except the target's `membershipExceptions` (currently `Info.plist`); there are no per-file entries in `project.pbxproj`. Deleting a file removes
+  it from the build; adding a stray image ships it in the app.
+- **Swift settings:** Swift 5 language mode, `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`,
+  approachable concurrency on, iOS 26.2 deployment target. Types are main-actor by default.
+- **`fullScreenCover` (camera) can fire the call screen's `onDisappear`.** Never end the call
+  or tear down call state in `onDisappear`.
+- **The call screen must outlive the call.** `TwilioVoiceManager` is a `@StateObject` of
+  `ChatViewTest`; leaving the screen early deallocates it and can strand a live call. Hang-up
+  waits for `callEnded` before setting `inChat = false`.
+- **Twilio event names:** call status `in-progress` (not "answered"), `completed`, `busy`,
+  `no-answer`, `failed`, `canceled`; conference `conference-start`, `participant-join`, ….
+- **Check HTTP status, not just errors.** `URLSession` reports 4xx/5xx as success; every
+  server call must check the status and surface failure (a lost 911 reply is the worst bug
+  this app can have).
+- **xcconfig comments:** `//` starts a comment, so URLs are written `https:/$()/host`.
+- **Simulators lack App Attest;** they send only `X-App-Key` and stop working if the server
+  requires attestation.
+- **App Attest environment:** both `SOSolutions.entitlements` (Release) and
+  `SOSolutionsDebug.entitlements` say `development`. Apple is documented to use the production
+  environment for App Store/TestFlight builds regardless (not confirmed for this app); Xcode
+  builds attest in development, which the server accepts only with
+  `APP_ATTEST_ALLOW_DEVELOPMENT=true`. Don't "fix" the Release file without checking.
+- **README drift:** the README's tech stack says photo descriptions use Qwen 3.6 Plus;
+  `FireworksService.modelName` is the source of truth.
