@@ -9,7 +9,6 @@ import SwiftUI
 
 struct rootView: View {
     @State private var isSignedIn = true
-    @State private var username = "Dee Hay"
     @State private var inChat = false
     @State private var callNumber: String = ""
     
@@ -20,7 +19,7 @@ struct rootView: View {
             } else if inChat {
                 ChatViewTest(inChat: $inChat, callNumber: $callNumber)
             } else {
-                mainView(username: username, inChat: $inChat, callNumber: $callNumber)
+                mainView(inChat: $inChat, callNumber: $callNumber)
             }
         }
         .onAppear {

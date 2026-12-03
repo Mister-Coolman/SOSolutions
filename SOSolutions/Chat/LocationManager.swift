@@ -11,6 +11,8 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
     }
 
+    /// Calls completion with a street address (or coordinates), or "" when
+    /// location is unavailable so callers can leave it out entirely.
     func requestLocation(completion: @escaping (String) -> Void) {
         self.completion = completion
         switch manager.authorizationStatus {
@@ -19,7 +21,7 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
         case .authorizedWhenInUse, .authorizedAlways:
             manager.requestLocation()
         default:
-            deliver("Unknown location")
+            deliver("")
         }
     }
 
@@ -33,7 +35,7 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
         case .authorizedWhenInUse, .authorizedAlways:
             manager.requestLocation()
         case .denied, .restricted:
-            deliver("Unknown location")
+            deliver("")
         default:
             break
         }
@@ -53,6 +55,6 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        deliver("Unknown location")
+        deliver("")
     }
 }
