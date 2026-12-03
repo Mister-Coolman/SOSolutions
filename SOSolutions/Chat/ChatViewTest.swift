@@ -7,7 +7,8 @@ struct Message: Identifiable, Equatable {
     var simpleText: String? = nil
     let isUser: Bool
     var showSimple: Bool = false
-    /// Typed reply the server didn't accept, so the dispatcher never heard it.
+    /// Typed reply the dispatcher never heard: the server rejected it, or accepted it
+    /// but Twilio couldn't play it.
     var sendFailed: Bool = false
 }
 
@@ -79,6 +80,12 @@ struct ChatViewTest: View {
             silenceTimer = nil
         }
         .onChange(of: voiceManager.callEnded) { _, ended in
+            // Keep the dispatcher's last words: commit whatever was still a live preview.
+            if ended {
+                silenceTimer?.invalidate()
+                silenceTimer = nil
+                commitTranscript(force: true)
+            }
             // Close the screen only after the goodbye has played and the call is down.
             if ended && isEndingCall {
                 leaveChat()
@@ -405,7 +412,9 @@ struct ChatViewTest: View {
                 currentTranscript = cleaned
                 silenceTimer?.invalidate()
 
-                if isFinal {
+                // A final result, or text arriving after the call ended (no timer
+                // should be left running then): show it as a bubble right away.
+                if isFinal || voiceManager.callEnded {
                     commitTranscript(force: true)
                     return
                 }
@@ -421,6 +430,10 @@ struct ChatViewTest: View {
                     RunLoop.main.add(silenceTimer, forMode: .common)
                 }
             }
+        }
+
+        voiceManager.onReplyFailed = { text in
+            markReplyFailed(text)
         }
 
         voiceManager.onSpeakingStateChange = { isSpeaking in
@@ -559,8 +572,18 @@ struct ChatViewTest: View {
         messages[index].sendFailed = false
         voiceManager.speak(messages[index].text) { ok in
             guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
-            messages[i].sendFailed = !ok
+            // Only ever set: a playback failure can arrive (over the WebSocket) before
+            // this response, and a 200 must not erase it. deliver() clears it up front.
+            if !ok { messages[i].sendFailed = true }
         }
+    }
+
+    // The server accepted this reply but the dispatcher never heard it: mark the
+    // bubble so the user can tap to resend it. With identical texts, mark the most
+    // recent one not already marked (two failures mark two bubbles).
+    private func markReplyFailed(_ text: String) {
+        guard let i = messages.lastIndex(where: { $0.isUser && $0.text == text && !$0.sendFailed }) else { return }
+        messages[i].sendFailed = true
     }
 
     // MARK: - Image analysis
