@@ -12,7 +12,7 @@ file, new server route or WebSocket message, new package, new build setting).
 | What | Where | Command |
 | --- | --- | --- |
 | Static checks | anywhere (cloud OK) | `python3 -I .claude/skills/verify-change/static-checks.py` |
-| Build | Mac with Xcode only | `xcodebuild -project SOSolutions.xcodeproj -scheme SOSolutions -destination 'platform=iOS Simulator,name=<device>,OS=<version>' build` (confirmed on a Mac with `name=iPhone 17e,OS=27.2`) |
+| Build | Mac with Xcode only | `xcodebuild -project SOSolutions.xcodeproj -scheme SOSolutions -destination 'platform=iOS Simulator,name=<device>,OS=<version>' build` (confirmed by the Mac visual-review session with `name=iPhone 17e,OS=27.2`) |
 | Unit tests | Mac with Xcode only | same with `test`; `SOSolutionsTests` is the Xcode template, no real tests yet |
 | UI tests | Mac with Xcode only | `build-for-testing`, then `test-without-building -parallel-testing-enabled NO` (same project, scheme and destination) |
 | Run | Mac with Xcode only | open `SOSolutions.xcodeproj`, run on a device (calls, camera and App Attest need real hardware) |

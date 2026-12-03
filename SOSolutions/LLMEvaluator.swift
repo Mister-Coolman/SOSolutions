@@ -15,6 +15,8 @@ import Tokenizers
 @Observable
 @MainActor
 class LLMEvaluator {
+    /// One model for the app: a retried call screen must not load a second 1.5B copy.
+    static let shared = LLMEvaluator()
 
     var running = false
     var output = ""

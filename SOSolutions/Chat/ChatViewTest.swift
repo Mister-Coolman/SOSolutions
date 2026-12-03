@@ -15,8 +15,11 @@ struct Message: Identifiable, Equatable {
 struct ChatViewTest: View {
     @Binding var inChat: Bool
     @Binding var callNumber: String
-    /// "Try again" after a failed call: the parent gives this screen a new identity.
-    var onRetry: () -> Void = {}
+    /// Text typed during a failed attempt, put back in the message box on Try again.
+    var initialDraft: String = ""
+    /// "Try again" after a failed call, with the current draft: the parent gives this
+    /// screen a new identity.
+    var onRetry: (String) -> Void = { _ in }
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -54,7 +57,7 @@ struct ChatViewTest: View {
     @State private var dispatcherSpeechTick = 0
 
     // Local simplifier
-    @State private var llm = LLMEvaluator()
+    @State private var llm = LLMEvaluator.shared
     @State private var simplifyingMessageID: UUID?
 
     var body: some View {
@@ -78,6 +81,7 @@ struct ChatViewTest: View {
         .onAppear {
             guard !hasStartedCall else { return }
             hasStartedCall = true
+            if inputText.isEmpty { inputText = initialDraft }
             startCall()
             // Preload the on-device model in the background so it's ready
             // before the user taps a message to simplify.
@@ -86,6 +90,11 @@ struct ChatViewTest: View {
         .onDisappear {
             silenceTimer?.invalidate()
             silenceTimer = nil
+        }
+        .onChange(of: voiceManager.callFailed) { _, failed in
+            if failed {
+                announce("The call didn't connect. \(voiceManager.callStatus). Try again is at the end of the conversation.")
+            }
         }
         .onChange(of: voiceManager.callEnded) { _, ended in
             // Keep the dispatcher's last words: commit whatever was still a live preview.
@@ -308,14 +317,14 @@ struct ChatViewTest: View {
                 .accessibilityAddTraits(.isHeader)
 
             Button {
-                onRetry()
+                onRetry(inputText)
             } label: {
                 Label("Try again", systemImage: "arrow.clockwise")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.borderedProminent)
-            .tint(.green)
+            .tint(Self.retryGreen)
 
             Text("If text-to-911 works where you are, you can also text 911 from Messages.")
                 .font(.subheadline)
@@ -418,8 +427,9 @@ struct ChatViewTest: View {
             .fixedSize(horizontal: false, vertical: true)
             .background(Color.orange.opacity(0.14))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .onTapGesture { useSuggestion() }
 
+            // A button rather than tapping the text: a tap that stops a scroll would
+            // otherwise insert the suggestion.
             Button {
                 useSuggestion()
             } label: {
@@ -427,6 +437,7 @@ struct ChatViewTest: View {
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
             }
+            .accessibilityLabel("Use this suggestion")
         }
         .padding(14)
         .background(Color(.systemBackground))
@@ -534,6 +545,9 @@ struct ChatViewTest: View {
         }
         return ""
     }
+
+    // Dark green: white text on system green is about 2:1.
+    private static let retryGreen = Color(red: 0.10, green: 0.50, blue: 0.20)
 
     // Dark red: white text on it stays readable (system red is too light for small text).
     private static let failedBubbleColor = Color(red: 0.70, green: 0.11, blue: 0.11)

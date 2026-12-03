@@ -180,11 +180,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
     // MARK: - Hang Up
     // Ends the call immediately. Safe to call more than once.
-    func hangUp(status: String = "Call ended") {
+    /// `failed`: whether the call never reached the dispatcher. Left nil, it's inferred:
+    /// not the user's hang-up and the dispatcher hadn't answered.
+    func hangUp(status: String = "Call ended", failed: Bool? = nil) {
         callCancelled = true
         hangUpTimeout?.cancel()
         hangUpTimeout = nil
-        if !callEnded && !isEnding && !dispatcherConnected {
+        if !callEnded && (failed ?? (!isEnding && !dispatcherConnected)) {
             callFailed = true
         }
         activeCall?.disconnect()
@@ -449,7 +451,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                     self.dispatcherConnected = true
                     self.updateStatus("Connected to dispatcher", color: .green)
                 case "completed":
-                    self.hangUp(status: self.isEnding ? "Call ended" : "Dispatcher hung up")
+                    // Twilio reports an unanswered call as busy/no-answer, so "completed"
+                    // means it was answered even if we missed every answer signal.
+                    self.hangUp(status: self.isEnding ? "Call ended" : "Dispatcher hung up", failed: false)
                 case "busy":
                     self.hangUp(status: "Line busy")
                 case "no-answer":
