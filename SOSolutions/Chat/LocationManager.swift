@@ -71,9 +71,11 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
     private var startedAt = Date.distantPast
     private var deadline: DispatchWorkItem?
 
-    /// Stop early at this accuracy; otherwise take the best fix after `maxWait`.
+    /// Stop early at this accuracy; otherwise take the best fix after the wait (3.5 s, or
+    /// the `maxWait` a request asks for).
     private let goodEnoughMeters: CLLocationAccuracy = 20
-    private let maxWait: TimeInterval = 3.5
+    private let defaultMaxWait: TimeInterval = 3.5
+    private var nextMaxWait: TimeInterval?
     /// Worse than this, a reverse-geocoded street is likely wrong: give the town only.
     private let streetAddressMaxMeters: CLLocationAccuracy = 100
     /// Info.plist NSLocationTemporaryUsageDescriptionDictionary key.
@@ -87,9 +89,11 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
         canTurnOn = manager.authorizationStatus == .denied
     }
 
-    func requestFix(onCoordinates: @escaping (LocationFix) -> Void = { _ in },
+    func requestFix(maxWait: TimeInterval? = nil,
+                    onCoordinates: @escaping (LocationFix) -> Void = { _ in },
                     completion: @escaping (LocationFix?) -> Void) {
         waiters.append((onCoordinates, completion))
+        if let maxWait { nextMaxWait = maxWait }
         guard !isUpdating else { return } // joins the fix already being taken (or geocoded)
         switch manager.authorizationStatus {
         case .notDetermined:
@@ -118,7 +122,9 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
         manager.startUpdatingLocation()
         let work = DispatchWorkItem { [weak self] in self?.stopAndGeocode() }
         deadline = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + maxWait, execute: work)
+        let wait = nextMaxWait ?? defaultMaxWait
+        nextMaxWait = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
     }
 
     private func stopAndGeocode() {

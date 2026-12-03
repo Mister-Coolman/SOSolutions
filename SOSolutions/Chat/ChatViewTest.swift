@@ -41,6 +41,8 @@ struct ChatViewTest: View {
     @State private var failedSinceSend: Set<UUID> = []
     // The server's intro has played (or failed): a late location goes after it, not before.
     @State private var introDone = false
+    // The intro failed to play: whatever location we get must go as a message.
+    @State private var introFailed = false
     @State private var homeAddress: String?
 
     @State private var messages: [Message] = []
@@ -720,7 +722,11 @@ struct ChatViewTest: View {
             if !retriedLocationIDs.contains(id), canDeliver {
                 retriedLocationIDs.insert(id)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    deliver(messageID: id)
+                    if canDeliver {
+                        deliver(messageID: id)
+                    } else if let i = messages.firstIndex(where: { $0.id == id }) {
+                        markFailed(at: i) // call ended meanwhile: show it wasn't delivered
+                    }
                 }
                 return
             }
@@ -786,6 +792,7 @@ struct ChatViewTest: View {
             if !isReply, let sent = voiceManager.introLocationSent, !sent.isEmpty, text.contains(sent) {
                 locationSentShort = nil
                 lateLocation = currentFix
+                introFailed = true
                 introDone = true
                 sendLateLocationIfAnswered()
                 return
@@ -814,10 +821,22 @@ struct ChatViewTest: View {
                     : "Couldn't find your location. Tell the dispatcher where you are.")
             }
             voiceManager.setIntroLocation(fix?.spoken ?? "", final: true)
-            // Dispatcher already dialed with no location or only coordinates: send it.
-            if let fix, let sent = voiceManager.introLocationSent, sent != fix.spoken {
+            // Dispatcher already dialed with no location or only coordinates, or the intro
+            // didn't play: send it.
+            if let fix, let sent = voiceManager.introLocationSent, introFailed || sent != fix.spoken {
                 lateLocation = fix
                 sendLateLocationIfAnswered()
+            }
+            // No fresh fix in time (e.g. GPS cold start): keep trying a little longer, and
+            // send it as a message once it comes.
+            if fix == nil, !locationManager.isDenied {
+                locationManager.requestFix(maxWait: 15) { retry in
+                    guard let retry, currentFix == nil else { return }
+                    currentFix = retry
+                    locationLookup = .found
+                    lateLocation = retry
+                    sendLateLocationIfAnswered()
+                }
             }
         }
 

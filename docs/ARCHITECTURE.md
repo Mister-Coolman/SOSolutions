@@ -83,7 +83,9 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
     `Info.plist`).
   - A late location is sent after the server's intro (when speaking stops, or 10 s after
     the answer), never before it. "Location sent" appears only once delivery succeeded;
-    a failed location message is retried once automatically.
+    a failed location message is retried once automatically (and shown as not delivered
+    if the call ended before the retry). With no fix in time, a second lookup runs for up
+    to 15 s and its result is sent as a message.
 
 - **Cloud sessions can't build.** Linux VM, no Swift. Changes from the cloud are unverified
   until someone builds on a Mac.
