@@ -20,6 +20,9 @@ struct mainView: View {
     
     @FocusState private var isCustomNumberFocused: Bool
     @State private var showContactPicker = false
+    // A number picked from Contacts while another option was selected: switching to
+    // "Custom" clears the field, so the switch fills it from here instead.
+    @State private var numberFromContact: String?
 
     let phoneNumbers = SecretsHelper.getPhoneNumbers()
     private let customOption = "Custom Number"
@@ -75,6 +78,7 @@ struct mainView: View {
                         .font(.system(size: 64))
                         .foregroundColor(.red)
                 }
+                .accessibilityLabel("Medical history")
             }
             .padding()
             .overlay(
@@ -102,9 +106,28 @@ struct mainView: View {
                         .foregroundStyle(Color.white)
                 }
             }
+            .accessibilityLabel("Call")
+            .accessibilityHint("Asks you to confirm before calling")
             
             // YES/NO Buttons
             if showYesNo {
+                // Say what YES confirms, or why it can't be pressed yet.
+                Group {
+                    if isValidCallNumber {
+                        Text("Call \(normalizedCallNumber)?")
+                            .font(.title2)
+                            .fontWeight(.semibold)
+                    } else {
+                        Text("Choose or enter a valid number below.")
+                            .font(.headline)
+                            .foregroundStyle(.red)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(.top, 24)
+                .padding(.horizontal, 20)
+                .transition(.opacity)
+
                 HStack(spacing: 32) {
                     Button {
                         callNumber = normalizedCallNumber
@@ -140,7 +163,7 @@ struct mainView: View {
                             .cornerRadius(32)
                     }
                 }
-                .padding(.top, 24)
+                .padding(.top, 16)
                 .padding(.horizontal, 20)
                 .transition(.opacity)
             }
@@ -270,11 +293,15 @@ struct mainView: View {
         }
         .onChange(of: selectedNumberOption) { _, newValue in
             if newValue == customOption {
-                customPhoneNumber = ""
-                callNumber = ""
-                
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                    isCustomNumberFocused = true
+                customPhoneNumber = numberFromContact ?? ""
+                callNumber = customPhoneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fromContact = numberFromContact != nil
+                numberFromContact = nil
+
+                if !fromContact {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        isCustomNumberFocused = true
+                    }
                 }
             } else {
                 isCustomNumberFocused = false
@@ -299,8 +326,12 @@ struct mainView: View {
         }
         .background(
             ContactPickerRepresentable(isPresented: $showContactPicker) { number in
-                customPhoneNumber = number
-                selectedNumberOption = customOption
+                if isUsingCustomNumber {
+                    customPhoneNumber = number
+                } else {
+                    numberFromContact = number
+                    selectedNumberOption = customOption
+                }
             }
             .frame(width: 0, height: 0)
         )

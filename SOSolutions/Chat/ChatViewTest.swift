@@ -154,6 +154,8 @@ struct ChatViewTest: View {
                         .clipShape(Circle())
                 }
                 .disabled(isLoading)
+                .accessibilityLabel("Describe a photo")
+                .accessibilityHint("Takes a photo and suggests a description to send")
             }
 
             if isRemoteSpeaking || !currentTranscript.isEmpty || isLoading || errorMessage != nil {
@@ -200,7 +202,6 @@ struct ChatViewTest: View {
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.leading)
-                                    .lineLimit(2)
 
                                 Text("Listening…")
                                     .font(.caption2)
@@ -258,13 +259,15 @@ struct ChatViewTest: View {
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(Rectangle())
             .onTapGesture {
-                if message.wrappedValue.isUser {
-                    if message.wrappedValue.sendFailed {
-                        deliver(messageID: message.wrappedValue.id)
-                    }
-                } else {
-                    handleMessageTap(message)
-                }
+                bubbleTapped(message)
+            }
+            // VoiceOver: say who spoke, and offer the same action as a tap.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(bubbleAccessibilityLabel(message.wrappedValue))
+            .accessibilityHint(bubbleAccessibilityHint(message.wrappedValue))
+            .accessibilityAddTraits(bubbleIsActionable(message.wrappedValue) ? .isButton : [])
+            .accessibilityAction {
+                bubbleTapped(message)
             }
 
             if !message.wrappedValue.isUser {
@@ -285,8 +288,11 @@ struct ChatViewTest: View {
                     currentIndex = (currentIndex + 1) % descriptions.count
                 } label: {
                     Image(systemName: "arrow.clockwise")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Next suggestion")
 
                 Button("Dismiss") {
                     descriptions.removeAll()
@@ -378,9 +384,48 @@ struct ChatViewTest: View {
         return ""
     }
 
+    // Dark red: white text on it stays readable (system red is too light for small text).
+    private static let failedBubbleColor = Color(red: 0.70, green: 0.11, blue: 0.11)
+
     private func userBubbleColor(for message: Message) -> Color {
         guard message.isUser else { return Color(.secondarySystemBackground) }
-        return message.sendFailed ? Color.red.opacity(0.75) : Color.accentColor
+        return message.sendFailed ? Self.failedBubbleColor : Color.accentColor
+    }
+
+    private func bubbleIsActionable(_ message: Message) -> Bool {
+        !message.isUser || message.sendFailed
+    }
+
+    private func bubbleTapped(_ message: Binding<Message>) {
+        if message.wrappedValue.isUser {
+            if message.wrappedValue.sendFailed {
+                deliver(messageID: message.wrappedValue.id)
+            }
+        } else {
+            handleMessageTap(message)
+        }
+    }
+
+    private func bubbleAccessibilityLabel(_ message: Message) -> String {
+        if message.isUser {
+            return "You: \(message.text)" + (message.sendFailed ? ". Not delivered." : "")
+        }
+        let shown = displayText(for: message)
+        return "Dispatcher: \(shown)" + (shown != message.text ? ". Simplified." : "")
+    }
+
+    private func bubbleAccessibilityHint(_ message: Message) -> String {
+        if message.isUser {
+            return message.sendFailed ? "Sends it again" : ""
+        }
+        return message.showSimple ? "Shows the original" : "Simplifies the wording"
+    }
+
+    // VoiceOver users (including braille display users) hear new dispatcher speech
+    // as it becomes a bubble.
+    private func announceDispatcher(_ text: String) {
+        guard !text.isEmpty else { return }
+        UIAccessibility.post(notification: .announcement, argument: "Dispatcher: \(text)")
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
@@ -511,6 +556,8 @@ struct ChatViewTest: View {
                 // New text is an extension of existing — replace rather than append
                 // e.g. "Do you have money" → "Do you have money in the account?"
                 messages[lastIdx].text = cleaned
+                announceDispatcher(String(cleaned.dropFirst(existingNorm.count))
+                    .trimmingCharacters(in: .whitespaces))
             } else if existingNorm.hasPrefix(cleanedNorm) {
                 // Existing is already a superset — skip this duplicate chunk
                 lastStableTranscript = cleaned
@@ -519,11 +566,13 @@ struct ChatViewTest: View {
             } else {
                 // Genuinely new content — append
                 messages[lastIdx].text += " " + cleaned
+                announceDispatcher(cleaned)
             }
             messages[lastIdx].simpleText = nil
             messages[lastIdx].showSimple = false
         } else {
             messages.append(Message(text: cleaned, isUser: false))
+            announceDispatcher(cleaned)
         }
 
         lastStableTranscript = cleaned

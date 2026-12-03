@@ -99,5 +99,12 @@ Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "ca
 - **Twilio "Failed to connect (code)"** shows the Voice SDK error code. 20103 means the
   server's `TWILIO_API_KEY` doesn't match `TWILIO_ACCOUNT_SID`, or the account is suspended or
   out of funds.
+- **Accessibility is part of the call flow.** Users may rely on VoiceOver or a braille
+  display. Chat bubbles are single VoiceOver elements labeled "Dispatcher:" / "You:" with the
+  tap action exposed (`bubbleAccessibilityLabel`, `.accessibilityAction`), and each new
+  dispatcher bubble (or its new words) is announced (`announceDispatcher`). Icon-only buttons
+  need an `accessibilityLabel`. Keep these when changing the chat UI.
+- **Contact picker + "Custom" chip:** switching to Custom clears the number field, so a
+  contact picked from another chip goes through `numberFromContact` (`mainView`).
 - **Photo model:** `FireworksService.modelName` is the source of truth; keep the README's tech
   table in step when it changes.
