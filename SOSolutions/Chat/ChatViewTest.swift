@@ -638,7 +638,10 @@ struct ChatViewTest: View {
                 // New text is an extension of existing — replace rather than append
                 // e.g. "Do you have money" → "Do you have money in the account?"
                 messages[lastIdx].text = cleaned
-                announceDispatcher(cleaned)
+                // Only the new words: announcements are queued, so repeating the whole
+                // growing bubble would leave VoiceOver behind the live call.
+                announceDispatcher(String(cleaned.dropFirst(existing.count))
+                    .trimmingCharacters(in: .whitespaces))
             } else if existingNorm.hasPrefix(cleanedNorm) {
                 // Existing is already a superset — skip this duplicate chunk
                 lastStableTranscript = cleaned
