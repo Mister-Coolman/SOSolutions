@@ -32,18 +32,19 @@ struct ChatViewTest: View {
     // sent as a message once they answer.
     @State private var lateLocation: LocationFix?
     // What the dispatcher was last told, shown so the user can correct it. Set only once
-    // a location message (or the intro carrying it) was delivered.
+    // a location message (or the intro carrying it) finished playing to the dispatcher.
     @State private var locationSentShort: String?
     // Location messages: id -> short form for the bar. Retried once automatically.
     @State private var locationMessageIDs: [UUID: String] = [:]
     @State private var retriedLocationIDs: Set<UUID> = []
-    // Replies that failed since they were last sent (a 200 can arrive after a playback failure).
-    @State private var failedSinceSend: Set<UUID> = []
     // The server's intro has played (or failed): a late location goes after it, not before.
     @State private var introDone = false
+    // The server started playing the intro with the location in it.
+    @State private var introStarted = false
     // The intro failed to play: whatever location we get must go as a message.
     @State private var introFailed = false
-    @State private var homeAddress: String?
+    // Addresses from the profile. Unlabeled: any could be home, work or someone else's.
+    @State private var savedAddresses: [String] = []
 
     @State private var messages: [Message] = []
     @State private var inputText: String = ""
@@ -146,12 +147,14 @@ struct ChatViewTest: View {
         .sensoryFeedback(.success, trigger: voiceManager.dispatcherConnected) { old, new in !old && new }
         .onChange(of: voiceManager.dispatcherConnected) { _, connected in
             guard connected else { return }
-            // The intro (with the location in it) plays now.
-            if let fix = currentFix, voiceManager.introLocationSent == fix.spoken {
-                locationSentShort = fix.short
-            }
             // Normally the intro's end (speaking stops) marks it done; this is the fallback.
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                // The intro with the location never started: it couldn't be made (an older
+                // server doesn't say so). Send the location; a duplicate beats none.
+                if let sent = voiceManager.introLocationSent, !sent.isEmpty, !introStarted, !introFailed {
+                    introFailed = true
+                    if let fix = currentFix { lateLocation = fix }
+                }
                 introDone = true
                 sendLateLocationIfAnswered()
             }
@@ -715,7 +718,6 @@ struct ChatViewTest: View {
     // A reply the dispatcher didn't hear: tell VoiceOver users, once per failure.
     private func markFailed(at index: Int) {
         let id = messages[index].id
-        failedSinceSend.insert(id)
         if locationMessageIDs[id] != nil {
             locationSentShort = nil
             // The location matters most: retry once on its own before showing the failure.
@@ -788,8 +790,7 @@ struct ChatViewTest: View {
         voiceManager.onReplyFailed = { text in
             // The intro (with the location in it) didn't play: send the location itself.
             // (Not a reply: a "My location: …" message contains the same text.)
-            let isReply = messages.contains { $0.isUser && $0.text == text }
-            if !isReply, let sent = voiceManager.introLocationSent, !sent.isEmpty, text.contains(sent) {
+            if isIntroWithLocation(text) {
                 locationSentShort = nil
                 lateLocation = currentFix
                 introFailed = true
@@ -800,6 +801,20 @@ struct ChatViewTest: View {
             markReplyFailed(text)
         }
 
+        voiceManager.onPlaybackStarted = { text in
+            if isIntroWithLocation(text) { introStarted = true }
+        }
+
+        // "Location sent" only once the dispatcher heard it to the end.
+        voiceManager.onPlaybackFinished = { text in
+            if let message = messages.last(where: { $0.isUser && $0.text == text && !$0.sendFailed }) {
+                if let short = locationMessageIDs[message.id] { locationSentShort = short }
+            } else if isIntroWithLocation(text), let fix = currentFix,
+                      voiceManager.introLocationSent == fix.spoken {
+                locationSentShort = fix.short
+            }
+        }
+
         voiceManager.onSpeakingStateChange = { isSpeaking in
             DispatchQueue.main.async {
                 isRemoteSpeaking = isSpeaking
@@ -807,7 +822,7 @@ struct ChatViewTest: View {
         }
 
         voiceManager.introCallerNumber = MedicalProfile.loadSaved()?.phoneNumber ?? ""
-        homeAddress = Self.savedHomeAddress()
+        savedAddresses = Self.profileAddresses()
         // The dispatcher is dialed once this is in, or after 5 s (VoIPView.locationWait).
         voiceManager.locationRequested()
         locationManager.requestFix(onCoordinates: { fix in
@@ -906,17 +921,27 @@ struct ChatViewTest: View {
             .accessibilityLabel(isRefreshingLocation ? "Finding your location" : "Send my location")
         }
 
-        // Only when there's no current location: a home address isn't where they are.
-        if (locationManager.isDenied || locationLookup == .unavailable || locationLookup == .retrying), let home = homeAddress {
-            Button {
-                sendLocationMessage("My home address, which is not my current location: \(home).",
-                                    short: "home address (not current location)")
+        // Only when there's no current location: a saved address may not be where they are.
+        // A menu, so the user sees which address goes before it's sent.
+        if (locationManager.isDenied || locationLookup == .unavailable || locationLookup == .retrying),
+           !savedAddresses.isEmpty {
+            Menu {
+                Section("Tell the dispatcher this address") {
+                    ForEach(savedAddresses, id: \.self) { address in
+                        Button(address) {
+                            sendLocationMessage(
+                                "An address saved in my profile, which may not be where I am now: \(address).",
+                                short: "saved address \(address) (may not be where you are)")
+                        }
+                    }
+                }
             } label: {
-                Label("Send home address", systemImage: "house.fill")
+                Label("Send a saved address", systemImage: "house.fill")
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
             .disabled(!canDeliver)
+            .accessibilityHint("Choose one of the addresses in your profile.")
         }
     }
 
@@ -940,16 +965,18 @@ struct ChatViewTest: View {
         return locationSentShort == nil ? "location" : "location.fill"
     }
 
-    // The first saved address with anything in it, as one line.
-    private static func savedHomeAddress() -> String? {
-        guard let address = MedicalProfile.loadSaved()?.addresses.first(where: {
-            !($0.street + $0.city + $0.state + $0.zip).trimmingCharacters(in: .whitespaces).isEmpty
-        }) else { return nil }
-        let stateZip = [address.state, address.zip].filter { !$0.isEmpty }.joined(separator: " ")
-        return [address.street, address.city, stateZip]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: ", ")
+    // The profile's addresses with anything in them, each as one line, without repeats.
+    private static func profileAddresses() -> [String] {
+        var lines: [String] = []
+        for address in MedicalProfile.loadSaved()?.addresses ?? [] {
+            let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let stateZip = [trim(address.state), trim(address.zip)].filter { !$0.isEmpty }.joined(separator: " ")
+            let line = [trim(address.street), trim(address.city), stateZip]
+                .filter { !$0.isEmpty }
+                .joined(separator: ", ")
+            if !line.isEmpty && !lines.contains(line) { lines.append(line) }
+        }
+        return lines
     }
 
     // A fresh fix, sent as a message (the user may have moved, or the dispatcher asked).
@@ -966,6 +993,13 @@ struct ChatViewTest: View {
             lateLocation = nil // this one is newer
             sendLocationMessage("My location: \(fix.spoken).", short: fix.short)
         }
+    }
+
+    // The server's intro, carrying the location (not a "My location: …" reply, which
+    // contains the same text).
+    private func isIntroWithLocation(_ text: String) -> Bool {
+        guard let sent = voiceManager.introLocationSent, !sent.isEmpty, text.contains(sent) else { return false }
+        return !messages.contains { $0.isUser && $0.text == text }
     }
 
     private func sendLateLocationIfAnswered() {
@@ -1119,16 +1153,10 @@ struct ChatViewTest: View {
         guard canDeliver,
               let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
         messages[index].sendFailed = false
-        failedSinceSend.remove(messageID)
+        // A 200 only means queued: "Location sent" waits for onPlaybackFinished.
         voiceManager.speak(messages[index].text) { ok in
-            guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
-            // Only ever set: a playback failure can arrive (over the WebSocket) before
-            // this response, and a 200 must not erase it. deliver() clears it up front.
-            if !ok {
-                markFailed(at: i)
-            } else if !failedSinceSend.contains(messageID), let short = locationMessageIDs[messageID] {
-                locationSentShort = short
-            }
+            guard !ok, let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
+            markFailed(at: i)
         }
     }
 

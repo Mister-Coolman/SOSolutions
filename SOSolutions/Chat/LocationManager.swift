@@ -70,6 +70,7 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
     private var isUpdating = false
     private var startedAt = Date.distantPast
     private var deadline: DispatchWorkItem?
+    private var deadlineAt = Date.distantPast
 
     /// Stop early at this accuracy; otherwise take the best fix after the wait (3.5 s, or
     /// the `maxWait` a request asks for).
@@ -93,7 +94,12 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
                     onCoordinates: @escaping (LocationFix) -> Void = { _ in },
                     completion: @escaping (LocationFix?) -> Void) {
         waiters.append((onCoordinates, completion))
-        guard !isUpdating else { return } // joins the fix already being taken (its wait stands)
+        if isUpdating {
+            // Joins the fix being taken, but only fixes from now on count: a sample from
+            // before this request could be where the user was, not where they are.
+            restartWindow()
+            return
+        }
         nextMaxWait = maxWait
         switch manager.authorizationStatus {
         case .notDetermined:
@@ -120,10 +126,23 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
             manager.requestTemporaryFullAccuracyAuthorization(withPurposeKey: fullAccuracyPurposeKey)
         }
         manager.startUpdatingLocation()
+        scheduleDeadline(after: nextMaxWait ?? defaultMaxWait)
+        nextMaxWait = nil
+    }
+
+    // Drops the samples so far and waits at least the default time again (or what was
+    // left of the running wait, if longer), for every waiter.
+    private func restartWindow() {
+        best = nil
+        startedAt = Date()
+        scheduleDeadline(after: max(deadlineAt.timeIntervalSinceNow, defaultMaxWait))
+    }
+
+    private func scheduleDeadline(after wait: TimeInterval) {
+        deadline?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.stopAndGeocode() }
         deadline = work
-        let wait = nextMaxWait ?? defaultMaxWait
-        nextMaxWait = nil
+        deadlineAt = Date().addingTimeInterval(wait)
         DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
     }
 

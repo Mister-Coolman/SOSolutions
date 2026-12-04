@@ -40,6 +40,7 @@ mainView (confirm) ─► rootView.inChat = true ─► ChatViewTest.onAppear �
 WS messages ─► handleWebSocketMessage:
   transcription(transcript, isFinal) ─► onTranscriptionUpdate ─► preview; commitTranscript on final, 2.5 s silence, or call end
   speaking      ─► onSpeakingStateChange (banner); error + reason announcement-failed ─► onReplyFailed ─► bubble "Not delivered"
+                   start (text) ─► onPlaybackStarted; next start / stop with no error ─► onPlaybackFinished ("Location sent")
   call-status / conference / server(registered) ─► status text, dispatcherConnected, hangUp on final states
   call-ending   ─► hangUp()
 Composer ─► deliver() ─► speak() ─► POST /speak  (409/fail → bubble marked "Not delivered", tap to retry)
@@ -73,17 +74,23 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   "They are located at … .") and as messages. `TwilioVoiceManager` holds the dispatcher dial
   until the location is final or 5 s after it was requested; coordinates go out if the
   address isn't ready, and a location that misses the intro is sent as a message once the
-  dispatcher answers. "Send my location" takes a fresh fix; "Send home address" appears only
-  when there's no current fix, and says it isn't the current location. Never substitute the
-  home address silently: a wrong location is worse than none.
+  dispatcher answers. "Send my location" takes a fresh fix; "Send a saved address" appears
+  only when there's no current fix, lists the profile's addresses to pick from (they're
+  unlabeled, so never call one "home"), and says it may not be where the user is. Never
+  substitute a saved address silently: a wrong location is worse than none.
+  - A request that joins a running lookup restarts its window, so a manual "Send my
+    location" never gets a sample from before the tap.
   - `LocationManager` ignores fixes from before the lookup started (iOS hands over a cached,
     possibly hours-old fix first), and above 100 m accuracy (e.g. Precise Location off)
     gives the town only, not a guessed street. With reduced accuracy it asks for temporary
     full accuracy (`NSLocationTemporaryUsageDescriptionDictionary`, key `EmergencyCall`, in
     `Info.plist`).
   - A late location is sent after the server's intro (when speaking stops, or 10 s after
-    the answer), never before it. "Location sent" appears only once delivery succeeded;
-    a failed location message is retried once automatically (and shown as not delivered
+    the answer), never before it. If the intro with the location hasn't started 10 s after
+    the answer, or the server reports it failed, the location is sent as a message.
+  - "Location sent" appears only once the dispatcher heard it to the end (the server's
+    `speaking` events, see `onPlaybackFinished`), never on the answer or a `/speak` 200,
+    which only means queued (`/end-call` drops the queue). A failed location message is retried once automatically (and shown as not delivered
     if the call ended before the retry). With no fix in time, a second lookup runs for up
     to 15 s and its result is sent as a message.
 

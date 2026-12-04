@@ -25,6 +25,11 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     var onSpeakingStateChange: ((Bool) -> Void)?
     /// A reply the server accepted but Twilio couldn't play to the dispatcher (its text).
     var onReplyFailed: ((String) -> Void)?
+    /// Text (a reply or the intro) the server started playing to the dispatcher.
+    var onPlaybackStarted: ((String) -> Void)?
+    /// Text that finished playing with no error: the dispatcher heard it. A 200 from
+    /// /speak only means queued; a reply dropped at hang-up never gets here.
+    var onPlaybackFinished: ((String) -> Void)?
 
     // MARK: - Private state
     private var accessToken: String?
@@ -38,6 +43,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     private var manuallyClosedSocket = false
 
     private var currentSessionId: String?
+    /// The text the server is playing now. The server sends no per-item "finished": an
+    /// item played when the next `start` or a `stop` arrives with no `error` for it first.
+    private var playingText: String?
     private var pendingPhoneNumber: String?
     private var calleeCallSid: String?
     private var isEnding = false
@@ -154,6 +162,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         pstnWaitWork?.cancel()
         pstnWaitWork = nil
         introLocationSent = nil
+        playingText = nil
         reconnectAttempt = 0
         isEnding = false
         callEnded = false
@@ -213,9 +222,16 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         isConnected = false
         isMuted = false
         dispatcherConnected = false
+        playingText = nil // never heard to the end: not confirmed
         disconnectWebSocket()
         updateStatus(status, color: .gray)
         callEnded = true
+    }
+
+    private func finishPlaying() {
+        guard let text = playingText else { return }
+        playingText = nil
+        onPlaybackFinished?(text)
     }
 
     // MARK: - Graceful Hang Up
@@ -484,7 +500,25 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             // Twilio couldn't play an accepted reply (server sends its text).
             let failedText = (state == "error" && json["reason"] as? String == "announcement-failed")
                 ? json["text"] as? String : nil
+            let text = json["text"] as? String
             DispatchQueue.main.async {
+                switch state {
+                case "start":
+                    self.finishPlaying()
+                    if let text, !text.isEmpty {
+                        self.playingText = text
+                        self.onPlaybackStarted?(text)
+                    }
+                case "stop":
+                    self.finishPlaying()
+                case "error":
+                    // The playing item failed, or (an older server, no text) maybe it did:
+                    // either way it must not be confirmed. Another item's error (dropped
+                    // from the queue before it started) leaves the playing one alone.
+                    if text == nil || text == self.playingText { self.playingText = nil }
+                default:
+                    break
+                }
                 self.onSpeakingStateChange?(isSpeaking)
                 if let failedText, !failedText.isEmpty {
                     self.onReplyFailed?(failedText)
