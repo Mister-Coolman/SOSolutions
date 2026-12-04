@@ -736,7 +736,7 @@ struct ChatViewTest: View {
         guard !messages[index].sendFailed else { return }
         messages[index].sendFailed = true
         let words = messages[index].text.split(separator: " ").prefix(6).joined(separator: " ")
-        announce("Not delivered: \(words)." + (voiceManager.callEnded ? "" : " Double-tap the message to send it again."))
+        announce("Not delivered: \(words)." + (voiceManager.callEnded || isEndingCall ? "" : " Double-tap the message to send it again."))
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {

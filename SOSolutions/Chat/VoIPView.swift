@@ -464,7 +464,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                     guard let self else { return }
-                    guard !self.manuallyClosedSocket else { return }
+                    guard !self.manuallyClosedSocket, self.currentSessionId == sessionId else { return }
+                    // Events in the gap (an item's error) are lost: never confirm what was playing.
+                    self.playingText = nil
                     self.connectWebSocket(sessionId: sessionId)
                 }
             }
@@ -514,7 +516,8 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 case "error":
                     // The playing item failed, or (an older server, no text) maybe it did:
                     // either way it must not be confirmed. Another item's error (dropped
-                    // from the queue before it started) leaves the playing one alone.
+                    // from the queue before it started) leaves the playing one alone, unless
+                    // it has the same text: then neither is confirmed (the safe side).
                     if text == nil || text == self.playingText { self.playingText = nil }
                 default:
                     break

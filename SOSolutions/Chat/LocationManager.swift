@@ -67,6 +67,10 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
     private let manager = CLLocationManager()
     private var waiters: [Waiter] = []
     private var best: CLLocation?
+    /// The best sample from before a joining request restarted the window: used only if no
+    /// newer one comes (weak GPS), so a few-seconds-old fix beats "couldn't find you".
+    private var staleBest: CLLocation?
+    private let staleBestMaxAge: TimeInterval = 15
     private var isUpdating = false
     private var startedAt = Date.distantPast
     private var deadline: DispatchWorkItem?
@@ -120,6 +124,7 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
     private func start() {
         isUpdating = true
         best = nil
+        staleBest = nil
         startedAt = Date()
         // Precise Location off: ask for it for this call (the fix goes ahead either way).
         if manager.accuracyAuthorization == .reducedAccuracy {
@@ -130,9 +135,11 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
         nextMaxWait = nil
     }
 
-    // Drops the samples so far and waits at least the default time again (or what was
-    // left of the running wait, if longer), for every waiter.
+    // Sets the samples so far aside (only a fallback) and waits at least the default time
+    // again (or what was left of the running wait, if longer), for every waiter.
     private func restartWindow() {
+        // The newest window's best: an older, more accurate one may be past its age limit.
+        if let best { staleBest = best }
         best = nil
         startedAt = Date()
         scheduleDeadline(after: max(deadlineAt.timeIntervalSinceNow, defaultMaxWait))
@@ -157,7 +164,11 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
         waiters = []
         isUpdating = false
 
-        guard let location = best else {
+        let recentStale = staleBest.flatMap {
+            $0.timestamp > Date().addingTimeInterval(-staleBestMaxAge) ? $0 : nil
+        }
+        staleBest = nil
+        guard let location = best ?? recentStale else {
             finish(batch, nil)
             return
         }

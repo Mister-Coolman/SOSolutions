@@ -79,7 +79,8 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   unlabeled, so never call one "home"), and says it may not be where the user is. Never
   substitute a saved address silently: a wrong location is worse than none.
   - A request that joins a running lookup restarts its window, so a manual "Send my
-    location" never gets a sample from before the tap.
+    location" gets a sample from about the tap onward; the earlier best sample (up to 15 s
+    old) is used only if no newer one comes, rather than "couldn't find your location".
   - `LocationManager` ignores fixes from before the lookup started (iOS hands over a cached,
     possibly hours-old fix first), and above 100 m accuracy (e.g. Precise Location off)
     gives the town only, not a guessed street. With reduced accuracy it asks for temporary
@@ -90,9 +91,13 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
     the answer, or the server reports it failed, the location is sent as a message.
   - "Location sent" appears only once the dispatcher heard it to the end (the server's
     `speaking` events, see `onPlaybackFinished`), never on the answer or a `/speak` 200,
-    which only means queued (`/end-call` drops the queue). A failed location message is retried once automatically (and shown as not delivered
-    if the call ended before the retry). With no fix in time, a second lookup runs for up
-    to 15 s and its result is sent as a message.
+    which only means queued (`/end-call` drops the queue). An item that straddles a
+    WebSocket reconnect is never confirmed. Limits: the server's 45 s fallback (no
+    announcement end/fail from Twilio) counts as played; with the older server, an intro
+    Twilio rejected as it started still counts as played (the 10 s check covers only an
+    intro that never started). A failed location message is retried once automatically
+    (and shown as not delivered if the call ended before the retry). With no fix in time,
+    a second lookup runs for up to 15 s and its result is sent as a message.
 
 - **Cloud sessions can't build.** Linux VM, no Swift. Changes from the cloud are unverified
   until someone builds on a Mac.
