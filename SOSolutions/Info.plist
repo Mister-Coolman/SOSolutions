@@ -8,6 +8,11 @@
 	<string>$(APP_API_KEY)</string>
 	<key>SERVER_BASE_URL</key>
 	<string>$(SERVER_BASE_URL)</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>EmergencyCall</key>
+		<string>Your precise location helps the 911 dispatcher find you during this call.</string>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>voip</string>

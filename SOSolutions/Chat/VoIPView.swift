@@ -25,6 +25,11 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     var onSpeakingStateChange: ((Bool) -> Void)?
     /// A reply the server accepted but Twilio couldn't play to the dispatcher (its text).
     var onReplyFailed: ((String) -> Void)?
+    /// Text (a reply or the intro) the server started playing to the dispatcher.
+    var onPlaybackStarted: ((String) -> Void)?
+    /// Text that finished playing with no error: the dispatcher heard it. A 200 from
+    /// /speak only means queued; a reply dropped at hang-up never gets here.
+    var onPlaybackFinished: ((String) -> Void)?
 
     // MARK: - Private state
     private var accessToken: String?
@@ -38,6 +43,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     private var manuallyClosedSocket = false
 
     private var currentSessionId: String?
+    /// The text the server is playing now. The server sends no per-item "finished": an
+    /// item played when the next `start` or a `stop` arrives with no `error` for it first.
+    private var playingText: String?
     private var pendingPhoneNumber: String?
     private var calleeCallSid: String?
     private var isEnding = false
@@ -45,7 +53,16 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     private var identity: String?
 
     var introCallerNumber: String = ""
-    var introLocation: String = ""
+    // The location for the dispatcher's intro. The dispatcher is dialed (and the intro
+    // fixed) once it's final or `locationWait` after it was first asked for, whichever is
+    // first; `introLocationSent` then says what actually went out.
+    private(set) var introLocation: String = ""
+    private var introLocationFinal = false
+    private var locationRequestedAt: Date?
+    private let locationWait: TimeInterval = 5
+    private var pstnRequested = false
+    private var pstnWaitWork: DispatchWorkItem?
+    @Published private(set) var introLocationSent: String?
 
     // MARK: - Server configuration
     private let serverBase = SecretsHelper.getServerBaseURL()
@@ -139,6 +156,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         currentSessionId = sessionId
         pendingPhoneNumber = trimmed
         calleeCallSid = nil
+        // The location state (introLocation, locationRequestedAt) is per call screen:
+        // Try again makes a new manager. Reset it here if this is ever reused to redial.
+        pstnRequested = false
+        pstnWaitWork?.cancel()
+        pstnWaitWork = nil
+        introLocationSent = nil
+        playingText = nil
         reconnectAttempt = 0
         isEnding = false
         callEnded = false
@@ -186,6 +210,8 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         callCancelled = true
         hangUpTimeout?.cancel()
         hangUpTimeout = nil
+        pstnWaitWork?.cancel() // never dial the dispatcher for a call that's over
+        pstnWaitWork = nil
         if !callEnded && (failed ?? (!isEnding && !dispatcherConnected)) {
             callFailed = true
         }
@@ -196,9 +222,16 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         isConnected = false
         isMuted = false
         dispatcherConnected = false
+        playingText = nil // never heard to the end: not confirmed
         disconnectWebSocket()
         updateStatus(status, color: .gray)
         callEnded = true
+    }
+
+    private func finishPlaying() {
+        guard let text = playingText else { return }
+        playingText = nil
+        onPlaybackFinished?(text)
     }
 
     // MARK: - Graceful Hang Up
@@ -216,6 +249,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         }
 
         isEnding = true
+        // Still waiting for the location: the dispatcher was never dialed, so don't.
+        pstnWaitWork?.cancel()
+        pstnWaitWork = nil
         updateStatus("Ending call…", color: .orange)
 
         postToServer(url, body: [
@@ -290,13 +326,52 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     }
 
     // MARK: - Start PSTN leg after app leg connects
+    /// The location is being looked up: the dispatcher isn't dialed until it's final or
+    /// `locationWait` has passed (an intro without a location can't be fixed later).
+    func locationRequested() {
+        if locationRequestedAt == nil { locationRequestedAt = Date() }
+    }
+
+    /// A location for the intro. `final: false` is a provisional one (coordinates before
+    /// the address is known), used only if the wait runs out first.
+    func setIntroLocation(_ text: String, final: Bool) {
+        guard !introLocationFinal else { return }
+        introLocation = text
+        introLocationFinal = final
+        if final, pstnWaitWork != nil {
+            pstnWaitWork?.cancel()
+            pstnWaitWork = nil
+            startPSTNLegIfNeeded()
+        }
+    }
+
+    private func startPSTNLegWhenLocationReady() {
+        guard !pstnRequested, pstnWaitWork == nil else { return }
+        let remaining = locationRequestedAt.map { locationWait - Date().timeIntervalSince($0) } ?? 0
+        if introLocationFinal || remaining <= 0 {
+            startPSTNLegIfNeeded()
+            return
+        }
+        let sessionId = currentSessionId
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.currentSessionId == sessionId, !self.callEnded else { return }
+            self.pstnWaitWork = nil
+            self.startPSTNLegIfNeeded()
+        }
+        pstnWaitWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+    }
+
     private func startPSTNLegIfNeeded() {
+        guard !pstnRequested, !callEnded, !isEnding else { return }
         guard let sessionId = currentSessionId,
               let phoneNumber = pendingPhoneNumber,
               let url = URL(string: startSessionEndpoint) else {
             return
         }
 
+        pstnRequested = true
+        introLocationSent = introLocation
         postToServer(url, body: [
             "sessionId": sessionId,
             "to": phoneNumber,
@@ -389,7 +464,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                     guard let self else { return }
-                    guard !self.manuallyClosedSocket else { return }
+                    guard !self.manuallyClosedSocket, self.currentSessionId == sessionId else { return }
+                    // Events in the gap (an item's error) are lost: never confirm what was playing.
+                    self.playingText = nil
                     self.connectWebSocket(sessionId: sessionId)
                 }
             }
@@ -425,7 +502,26 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             // Twilio couldn't play an accepted reply (server sends its text).
             let failedText = (state == "error" && json["reason"] as? String == "announcement-failed")
                 ? json["text"] as? String : nil
+            let text = json["text"] as? String
             DispatchQueue.main.async {
+                switch state {
+                case "start":
+                    self.finishPlaying()
+                    if let text, !text.isEmpty {
+                        self.playingText = text
+                        self.onPlaybackStarted?(text)
+                    }
+                case "stop":
+                    self.finishPlaying()
+                case "error":
+                    // The playing item failed, or (an older server, no text) maybe it did:
+                    // either way it must not be confirmed. Another item's error (dropped
+                    // from the queue before it started) leaves the playing one alone, unless
+                    // it has the same text: then neither is confirmed (the safe side).
+                    if text == nil || text == self.playingText { self.playingText = nil }
+                default:
+                    break
+                }
                 self.onSpeakingStateChange?(isSpeaking)
                 if let failedText, !failedText.isEmpty {
                     self.onReplyFailed?(failedText)
@@ -561,7 +657,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         if !dispatcherConnected {
             updateStatus("Calling…", color: .orange)
         }
-        startPSTNLegIfNeeded()
+        startPSTNLegWhenLocationReady()
     }
 
     func callDidDisconnect(call: Call, error: Error?) {

@@ -25,6 +25,26 @@ struct ChatViewTest: View {
 
     @StateObject private var voiceManager = TwilioVoiceManager()
     @StateObject private var locationManager = LocationManager()
+    @State private var currentFix: LocationFix?
+    @State private var locationLookup: LocationLookup = .finding
+    @State private var isRefreshingLocation = false
+    // A location that arrived after the dispatcher was dialed (so not in the intro):
+    // sent as a message once they answer.
+    @State private var lateLocation: LocationFix?
+    // What the dispatcher was last told, shown so the user can correct it. Set only once
+    // a location message (or the intro carrying it) finished playing to the dispatcher.
+    @State private var locationSentShort: String?
+    // Location messages: id -> short form for the bar. Retried once automatically.
+    @State private var locationMessageIDs: [UUID: String] = [:]
+    @State private var retriedLocationIDs: Set<UUID> = []
+    // The server's intro has played (or failed): a late location goes after it, not before.
+    @State private var introDone = false
+    // The server started playing the intro with the location in it.
+    @State private var introStarted = false
+    // The intro failed to play: whatever location we get must go as a message.
+    @State private var introFailed = false
+    // Addresses from the profile. Unlabeled: any could be home, work or someone else's.
+    @State private var savedAddresses: [String] = []
 
     @State private var messages: [Message] = []
     @State private var inputText: String = ""
@@ -125,6 +145,25 @@ struct ChatViewTest: View {
         // Vibration is how many deaf users notice things: dispatcher answered, new
         // dispatcher speech, a reply that wasn't delivered, call over.
         .sensoryFeedback(.success, trigger: voiceManager.dispatcherConnected) { old, new in !old && new }
+        .onChange(of: voiceManager.dispatcherConnected) { _, connected in
+            guard connected else { return }
+            // Normally the intro's end (speaking stops) marks it done; this is the fallback.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                // The intro with the location never started: it couldn't be made (an older
+                // server doesn't say so). Send the location; a duplicate beats none.
+                if let sent = voiceManager.introLocationSent, !sent.isEmpty, !introStarted, !introFailed {
+                    introFailed = true
+                    if let fix = currentFix { lateLocation = fix }
+                }
+                introDone = true
+                sendLateLocationIfAnswered()
+            }
+        }
+        .onChange(of: isRemoteSpeaking) { old, new in
+            guard old, !new, voiceManager.dispatcherConnected else { return }
+            introDone = true
+            sendLateLocationIfAnswered()
+        }
         .sensoryFeedback(.impact(weight: .medium), trigger: dispatcherSpeechTick)
         .sensoryFeedback(.error, trigger: failedReplyCount) { old, new in new > old }
         .sensoryFeedback(.warning, trigger: voiceManager.callEnded) { old, new in !old && new }
@@ -499,6 +538,9 @@ struct ChatViewTest: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !voiceManager.callEnded {
+                locationBar
+            }
             if let composerNote {
                 Text(composerNote)
                     .font(.footnote)
@@ -675,10 +717,26 @@ struct ChatViewTest: View {
 
     // A reply the dispatcher didn't hear: tell VoiceOver users, once per failure.
     private func markFailed(at index: Int) {
+        let id = messages[index].id
+        if locationMessageIDs[id] != nil {
+            locationSentShort = nil
+            // The location matters most: retry once on its own before showing the failure.
+            if !retriedLocationIDs.contains(id), canDeliver {
+                retriedLocationIDs.insert(id)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    if canDeliver {
+                        deliver(messageID: id)
+                    } else if let i = messages.firstIndex(where: { $0.id == id }) {
+                        markFailed(at: i) // call ended meanwhile: show it wasn't delivered
+                    }
+                }
+                return
+            }
+        }
         guard !messages[index].sendFailed else { return }
         messages[index].sendFailed = true
         let words = messages[index].text.split(separator: " ").prefix(6).joined(separator: " ")
-        announce("Not delivered: \(words)." + (voiceManager.callEnded ? "" : " Double-tap the message to send it again."))
+        announce("Not delivered: \(words)." + (voiceManager.callEnded || isEndingCall ? "" : " Double-tap the message to send it again."))
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
@@ -730,7 +788,31 @@ struct ChatViewTest: View {
         }
 
         voiceManager.onReplyFailed = { text in
+            // The intro (with the location in it) didn't play: send the location itself.
+            // (Not a reply: a "My location: …" message contains the same text.)
+            if isIntroWithLocation(text) {
+                locationSentShort = nil
+                lateLocation = currentFix
+                introFailed = true
+                introDone = true
+                sendLateLocationIfAnswered()
+                return
+            }
             markReplyFailed(text)
+        }
+
+        voiceManager.onPlaybackStarted = { text in
+            if isIntroWithLocation(text) { introStarted = true }
+        }
+
+        // "Location sent" only once the dispatcher heard it to the end.
+        voiceManager.onPlaybackFinished = { text in
+            if let message = messages.last(where: { $0.isUser && $0.text == text && !$0.sendFailed }) {
+                if let short = locationMessageIDs[message.id] { locationSentShort = short }
+            } else if isIntroWithLocation(text), let fix = currentFix,
+                      voiceManager.introLocationSent == fix.spoken {
+                locationSentShort = fix.short
+            }
         }
 
         voiceManager.onSpeakingStateChange = { isSpeaking in
@@ -740,13 +822,200 @@ struct ChatViewTest: View {
         }
 
         voiceManager.introCallerNumber = MedicalProfile.loadSaved()?.phoneNumber ?? ""
-        locationManager.requestLocation { address in
-            voiceManager.introLocation = address
+        savedAddresses = Self.profileAddresses()
+        // The dispatcher is dialed once this is in, or after 5 s (VoIPView.locationWait).
+        voiceManager.locationRequested()
+        locationManager.requestFix(onCoordinates: { fix in
+            voiceManager.setIntroLocation(fix.spoken, final: false)
+        }) { fix in
+            currentFix = fix
+            let willRetry = fix == nil && !locationManager.isDenied
+            locationLookup = fix != nil ? .found : (willRetry ? .retrying : .unavailable)
+            if fix == nil && !willRetry {
+                announce(locationManager.isDenied
+                    ? "Location is off. Tell the dispatcher where you are."
+                    : "Couldn't find your location. Tell the dispatcher where you are.")
+            }
+            voiceManager.setIntroLocation(fix?.spoken ?? "", final: true)
+            // Dispatcher already dialed with no location or only coordinates, or the intro
+            // didn't play: send it.
+            if let fix, let sent = voiceManager.introLocationSent, introFailed || sent != fix.spoken {
+                lateLocation = fix
+                sendLateLocationIfAnswered()
+            }
+            // No fresh fix in time (e.g. GPS cold start): keep trying a little longer, and
+            // send it as a message once it comes.
+            if willRetry {
+                locationManager.requestFix(maxWait: 15) { retry in
+                    // "Send my location" joined this lookup and sends it itself.
+                    guard !isRefreshingLocation else { return }
+                    guard let retry, currentFix == nil else {
+                        if retry == nil, currentFix == nil {
+                            locationLookup = .unavailable
+                            announce("Couldn't find your location. Tell the dispatcher where you are.")
+                        }
+                        return
+                    }
+                    currentFix = retry
+                    locationLookup = .found
+                    lateLocation = retry
+                    sendLateLocationIfAnswered()
+                }
+            }
         }
 
         voiceManager.fetchToken {
             voiceManager.makeCall(to: callNumber)
         }
+    }
+
+    // MARK: - Location
+
+    enum LocationLookup { case finding, retrying, found, unavailable }
+
+    // What the dispatcher knows about where the user is, and the buttons to tell them more.
+    private var locationBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text(locationText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: locationIcon)
+            }
+            .font(.footnote)
+            .foregroundStyle(.primary)
+            .accessibilityElement(children: .combine)
+
+            // Buttons wrap below each other when they don't fit side by side.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { locationButtons }
+                VStack(alignment: .leading, spacing: 8) { locationButtons }
+            }
+        }
+        // Outside the message list's scroll view: capped so it can't crowd out the conversation.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    @ViewBuilder private var locationButtons: some View {
+        if locationManager.isDenied {
+            // Restricted (e.g. parental controls) can't be changed in Settings.
+            if locationManager.canTurnOn {
+                Button("Turn on location") { LocationManager.openSettings() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .accessibilityHint("Opens Settings. The call stays connected.")
+            }
+        } else if locationLookup != .finding {
+            Button {
+                sendCurrentLocation()
+            } label: {
+                if isRefreshingLocation {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label("Send my location", systemImage: "location.fill")
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(!canDeliver || isRefreshingLocation)
+            .accessibilityLabel(isRefreshingLocation ? "Finding your location" : "Send my location")
+        }
+
+        // Only when there's no current location: a saved address may not be where they are.
+        // A menu, so the user sees which address goes before it's sent.
+        if (locationManager.isDenied || locationLookup == .unavailable || locationLookup == .retrying),
+           !savedAddresses.isEmpty {
+            Menu {
+                Section("Tell the dispatcher this address") {
+                    ForEach(savedAddresses, id: \.self) { address in
+                        Button(address) {
+                            sendLocationMessage(
+                                "An address saved in my profile, which may not be where I am now: \(address).",
+                                short: "saved address \(address) (may not be where you are)")
+                        }
+                    }
+                }
+            } label: {
+                Label("Send a saved address", systemImage: "house.fill")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(!canDeliver)
+            .accessibilityHint("Choose one of the addresses in your profile.")
+        }
+    }
+
+    private var locationText: String {
+        if locationManager.isDenied { return "Location is off. Tell the dispatcher where you are." }
+        switch locationLookup {
+        case .finding:
+            return "Finding your location…"
+        case .retrying:
+            return "Still looking for your location… You can tell the dispatcher where you are."
+        case .unavailable:
+            return "Couldn't find your location. Tell the dispatcher where you are."
+        case .found:
+            if let locationSentShort { return "Location sent: \(locationSentShort)" }
+            return "Your location: \(currentFix?.short ?? "")"
+        }
+    }
+
+    private var locationIcon: String {
+        if locationManager.isDenied || locationLookup == .unavailable { return "location.slash" }
+        return locationSentShort == nil ? "location" : "location.fill"
+    }
+
+    // The profile's addresses with anything in them, each as one line, without repeats.
+    private static func profileAddresses() -> [String] {
+        var lines: [String] = []
+        for address in MedicalProfile.loadSaved()?.addresses ?? [] {
+            let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let stateZip = [trim(address.state), trim(address.zip)].filter { !$0.isEmpty }.joined(separator: " ")
+            let line = [trim(address.street), trim(address.city), stateZip]
+                .filter { !$0.isEmpty }
+                .joined(separator: ", ")
+            if !line.isEmpty && !lines.contains(line) { lines.append(line) }
+        }
+        return lines
+    }
+
+    // A fresh fix, sent as a message (the user may have moved, or the dispatcher asked).
+    private func sendCurrentLocation() {
+        isRefreshingLocation = true
+        locationManager.requestFix { fix in
+            isRefreshingLocation = false
+            guard let fix else {
+                locationLookup = .unavailable
+                return
+            }
+            currentFix = fix
+            locationLookup = .found
+            lateLocation = nil // this one is newer
+            sendLocationMessage("My location: \(fix.spoken).", short: fix.short)
+        }
+    }
+
+    // The server's intro, carrying the location (not a "My location: …" reply, which
+    // contains the same text).
+    private func isIntroWithLocation(_ text: String) -> Bool {
+        guard let sent = voiceManager.introLocationSent, !sent.isEmpty, text.contains(sent) else { return false }
+        return !messages.contains { $0.isUser && $0.text == text }
+    }
+
+    private func sendLateLocationIfAnswered() {
+        guard let fix = lateLocation, canDeliver, introDone else { return }
+        lateLocation = nil
+        sendLocationMessage("My location: \(fix.spoken).", short: fix.short)
+        announce("Sending your location to the dispatcher.")
+    }
+
+    // Sent like a typed reply, so it shows as a bubble and gets the same retry handling.
+    private func sendLocationMessage(_ text: String, short: String) {
+        guard canDeliver else { return }
+        let message = Message(text: text, isUser: true)
+        messages.append(message)
+        locationMessageIDs[message.id] = short
+        deliver(messageID: message.id)
     }
 
     // MARK: - End Call
@@ -884,11 +1153,10 @@ struct ChatViewTest: View {
         guard canDeliver,
               let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
         messages[index].sendFailed = false
+        // A 200 only means queued: "Location sent" waits for onPlaybackFinished.
         voiceManager.speak(messages[index].text) { ok in
-            guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
-            // Only ever set: a playback failure can arrive (over the WebSocket) before
-            // this response, and a 200 must not erase it. deliver() clears it up front.
-            if !ok { markFailed(at: i) }
+            guard !ok, let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
+            markFailed(at: i)
         }
     }
 

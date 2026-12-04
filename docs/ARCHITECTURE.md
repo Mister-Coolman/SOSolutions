@@ -16,7 +16,7 @@ file current: update it in any PR that changes structure.
 | [`SOSolutions/AppView/ContactPickerView.swift`](../SOSolutions/AppView/ContactPickerView.swift) | System contact picker wrapper |
 | [`SOSolutions/Chat/ChatViewTest.swift`](../SOSolutions/Chat/ChatViewTest.swift) | **The call screen** (despite the name): messages, live transcript, composer, simplify, photo suggestions, hang-up |
 | [`SOSolutions/Chat/VoIPView.swift`](../SOSolutions/Chat/VoIPView.swift) | `TwilioVoiceManager`: token, Twilio Voice SDK call, `/app` WebSocket, server POSTs, call state (`callEnded`, `dispatcherConnected`, `callFailed`) |
-| [`SOSolutions/Chat/LocationManager.swift`](../SOSolutions/Chat/LocationManager.swift) | One-shot location → address string (empty when unavailable) |
+| [`SOSolutions/Chat/LocationManager.swift`](../SOSolutions/Chat/LocationManager.swift) | Best-accuracy fix within ~3.5 s, reverse-geocoded into a `LocationFix` (address, landmark, coordinates, accuracy; `spoken` for the dispatcher, `short` for the screen) |
 | [`SOSolutions/Camera Testing/`](../SOSolutions/Camera%20Testing/) | **Production code** despite the folder name: `CameraPicker` and `FireworksService` (photo → 3 suggestions via the server) |
 | [`SOSolutions/LLMEvaluator.swift`](../SOSolutions/LLMEvaluator.swift) | On-device simplifier (MLX, `LLMRegistry.qwen2_5_1_5b`, downloaded on first use); one `LLMEvaluator.shared` so a retried call screen doesn't load a second copy |
 | [`SOSolutions/AppAttestManager.swift`](../SOSolutions/AppAttestManager.swift) | App Attest key + 4-hour bearer token for server requests |
@@ -33,13 +33,14 @@ Packages (Swift Package Manager): `twilio-voice-ios` (product `TwilioVoice`) and
 
 ```text
 mainView (confirm) ─► rootView.inChat = true ─► ChatViewTest.onAppear ─► startCall()
-  ├─ MedicalProfile.loadSaved() → callback number; LocationManager → address
+  ├─ MedicalProfile.loadSaved() → callback number; LocationManager → LocationFix (dispatcher dial waits ≤ 5 s for it)
   └─ TwilioVoiceManager.fetchToken()  (AppAttest authorize → GET /token)
        └─ makeCall(to:): WS /app?sessionId + "register"; TwilioVoiceSDK.connect(sessionId)
             └─ callDidConnect → POST /start-session (dial dispatcher)
 WS messages ─► handleWebSocketMessage:
   transcription(transcript, isFinal) ─► onTranscriptionUpdate ─► preview; commitTranscript on final, 2.5 s silence, or call end
   speaking      ─► onSpeakingStateChange (banner); error + reason announcement-failed ─► onReplyFailed ─► bubble "Not delivered"
+                   start (text) ─► onPlaybackStarted; next start / stop with no error ─► onPlaybackFinished ("Location sent")
   call-status / conference / server(registered) ─► status text, dispatcherConnected, hangUp on final states
   call-ending   ─► hangUp()
 Composer ─► deliver() ─► speak() ─► POST /speak  (409/fail → bubble marked "Not delivered", tap to retry)
@@ -66,6 +67,37 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
 - Compiling and running need Xcode on a Mac. Calls, camera and App Attest need a real device.
 
 ## Sharp edges
+
+- **Location reaches the dispatcher by voice.** There is no per-call emergency location in
+  Twilio (an E911 address is registered on the calling number, and changing it takes ~30
+  min), so the location goes in the spoken intro (`/start-session`'s `location`, inside
+  "They are located at … .") and as messages. `TwilioVoiceManager` holds the dispatcher dial
+  until the location is final or 5 s after it was requested; coordinates go out if the
+  address isn't ready, and a location that misses the intro is sent as a message once the
+  dispatcher answers. "Send my location" takes a fresh fix; "Send a saved address" appears
+  only when there's no current fix, lists the profile's addresses to pick from (they're
+  unlabeled, so never call one "home"), and says it may not be where the user is. Never
+  substitute a saved address silently: a wrong location is worse than none.
+  - A request that joins a running lookup restarts its window, so a manual "Send my
+    location" gets a sample from about the tap onward; the earlier best sample (up to 15 s
+    old) is used only if no newer one comes, rather than "couldn't find your location".
+  - `LocationManager` ignores fixes from before the lookup started (iOS hands over a cached,
+    possibly hours-old fix first), and above 100 m accuracy (e.g. Precise Location off)
+    gives the town only, not a guessed street. With reduced accuracy it asks for temporary
+    full accuracy (`NSLocationTemporaryUsageDescriptionDictionary`, key `EmergencyCall`, in
+    `Info.plist`).
+  - A late location is sent after the server's intro (when speaking stops, or 10 s after
+    the answer), never before it. If the intro with the location hasn't started 10 s after
+    the answer, or the server reports it failed, the location is sent as a message.
+  - "Location sent" appears only once the dispatcher heard it to the end (the server's
+    `speaking` events, see `onPlaybackFinished`), never on the answer or a `/speak` 200,
+    which only means queued (`/end-call` drops the queue). An item that straddles a
+    WebSocket reconnect is never confirmed. Limits: the server's 45 s fallback (no
+    announcement end/fail from Twilio) counts as played; with the older server, an intro
+    Twilio rejected as it started still counts as played (the 10 s check covers only an
+    intro that never started). A failed location message is retried once automatically
+    (and shown as not delivered if the call ended before the retry). With no fix in time,
+    a second lookup runs for up to 15 s and its result is sent as a message.
 
 - **Cloud sessions can't build.** Linux VM, no Swift. Changes from the cloud are unverified
   until someone builds on a Mac.
