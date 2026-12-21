@@ -128,9 +128,15 @@ struct ChatViewTest: View {
                 silenceTimer = nil
                 commitTranscript(force: true)
             }
-            // Close the screen only after the goodbye has played and the call is down.
+            // Close the screen only after the goodbye has played and the call is down. If the
+            // dispatcher may not know the user hung up, stay until they've read why.
             if ended && isEndingCall {
-                leaveChat()
+                if let notice = voiceManager.endNotice {
+                    isEndingCall = false // turns the hang-up button into Close
+                    announce(spoken(notice, "Close is at the top of the screen."))
+                } else {
+                    leaveChat()
+                }
             }
         }
         .onChange(of: cameraImage) { _, newImage in
@@ -206,7 +212,7 @@ struct ChatViewTest: View {
             }
 
             // No banner for the live transcript: its bubble is right below.
-            if isRemoteSpeaking || isLoading || errorMessage != nil {
+            if voiceManager.nowPlaying != nil || isLoading || errorMessage != nil {
                 HStack(spacing: 10) {
                     if isLoading {
                         ProgressView()
@@ -270,7 +276,7 @@ struct ChatViewTest: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Circle()
-                    .fill(voiceManager.statusColor)
+                    .fill(showsReconnecting ? Color.orange : voiceManager.statusColor)
                     .frame(width: 8, height: 8)
 
                 // The most important fact on the screen: never truncate it.
@@ -280,6 +286,24 @@ struct ChatViewTest: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .onChange(of: showsReconnecting) { _, reconnecting in
+            if reconnecting {
+                announce("Reconnecting…")
+            } else if callIsLive {
+                announce("Connected again.")
+            }
+        }
+        .sensoryFeedback(.warning, trigger: showsReconnecting) { old, new in !old && new }
+        .sensoryFeedback(.success, trigger: showsReconnecting) { old, new in old && !new && callIsLive }
+    }
+
+    private var callIsLive: Bool {
+        voiceManager.isConnected && !voiceManager.callEnded && !isEndingCall
+    }
+
+    // Not while hanging up: "Ending call…" matters more then.
+    private var showsReconnecting: Bool {
+        voiceManager.isReconnecting && callIsLive
     }
 
     private var cameraButton: some View {
@@ -369,7 +393,7 @@ struct ChatViewTest: View {
     // Instead of a blank screen while the call connects.
     private var waitingGuidance: some View {
         VStack(spacing: 12) {
-            Text(voiceManager.callStatus == "Idle" ? "Preparing call…" : voiceManager.callStatus)
+            Text(statusText == "Idle" ? "Preparing call…" : statusText)
                 .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
             Text("The dispatcher's words will appear here.")
@@ -614,6 +638,10 @@ struct ChatViewTest: View {
         if voiceManager.callFailed {
             return "Call didn't connect"
         }
+        // Over callStatus, not in it: call events that arrive on the way back still update it.
+        if showsReconnecting {
+            return "Reconnecting…"
+        }
         // Not replaced by "Speaking": the connection state is what the user checks at a
         // glance. What's playing goes in the banner.
         return voiceManager.callStatus
@@ -626,11 +654,31 @@ struct ChatViewTest: View {
         if isLoading {
             return "Analyzing photo…"
         }
-        if isRemoteSpeaking {
-            // Not "your message": the server also sends this for the intro and the goodbye.
-            return "The app is speaking to the dispatcher… You can keep typing."
+        if let item = voiceManager.nowPlaying {
+            return speakingText(for: item)
         }
         return ""
+    }
+
+    // The server doesn't label what it plays, so it's told apart by its text: a reply is one
+    // of the user's messages, and the intro and goodbye start with the server's fixed wording
+    // (playIntroMessage and /end-call in server.js). Anything else gets the general text.
+    private func speakingText(for item: TwilioVoiceManager.SpokenItem) -> String {
+        guard item.target == "callee" else {
+            return "The app is speaking on the call…"
+        }
+        if messages.contains(where: { $0.isUser && $0.text == item.text }) {
+            return "Reading your message to the dispatcher…"
+        }
+        if item.text.hasPrefix("This call is from a hearing-impaired person") {
+            return isIntroWithLocation(item.text)
+                ? "Telling the dispatcher who you are and where you are…"
+                : "Telling the dispatcher about your call…"
+        }
+        if item.text.hasPrefix("The caller is ending the call") {
+            return "Telling the dispatcher you're hanging up…"
+        }
+        return "The app is speaking to the dispatcher… You can keep typing."
     }
 
     // Dark green: white text on system green is about 2:1.
@@ -1026,7 +1074,8 @@ struct ChatViewTest: View {
             return
         }
         // Keep this screen (and the call manager) alive until the goodbye has
-        // played and the call is down; onChange(of: callEnded) then closes it.
+        // played and the call is down; onChange(of: callEnded) then closes it,
+        // or leaves it open if there's an endNotice to read.
         isEndingCall = true
         voiceManager.gracefulHangUp()
     }

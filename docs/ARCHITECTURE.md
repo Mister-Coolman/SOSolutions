@@ -39,12 +39,13 @@ mainView (confirm) ─► rootView.inChat = true ─► ChatViewTest.onAppear �
             └─ callDidConnect → POST /start-session (dial dispatcher)
 WS messages ─► handleWebSocketMessage:
   transcription(transcript, isFinal) ─► onTranscriptionUpdate ─► preview; commitTranscript on final, 2.5 s silence, or call end
-  speaking      ─► onSpeakingStateChange (banner); error + reason announcement-failed ─► onReplyFailed ─► bubble "Not delivered"
+  speaking      ─► nowPlaying (banner), onSpeakingStateChange (late location); error + reason announcement-failed ─► onReplyFailed ─► bubble "Not delivered"
                    start (text) ─► onPlaybackStarted; next start / stop with no error ─► onPlaybackFinished ("Location sent")
   call-status / conference / server(registered) ─► status text, dispatcherConnected, hangUp on final states
-  call-ending   ─► hangUp()
+  call-ending (reason) ─► finishHangUp() ─► hangUp(); with a reason, endNotice keeps the screen open
+Socket drops ─► socketDropped() ─► isReconnecting ("Reconnecting…") ─► connectWebSocket ─► server(registered) clears it
 Composer ─► deliver() ─► speak() ─► POST /speak  (409/fail → bubble marked "Not delivered", tap to retry)
-Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "call-ending" (45 s fallback) ─► callEnded ─► leave screen
+Hang-up button ─► gracefulHangUp() ─► POST /end-call ─► wait for "call-ending" (45 s fallback) ─► callEnded ─► leave screen, or stay until Close if there's an endNotice
 Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps the draft, bumps callAttempt ─► .id() rebuilds ChatViewTest ─► startCall()
 ```
 
@@ -54,7 +55,10 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
 | --- | --- |
 | `isConnected` | The app's own Twilio leg is up (not the dispatcher) |
 | `dispatcherConnected` | Dispatcher answered: `call-status in-progress`, `participant-join callee-*`, `registered.calleeJoined`, or first transcript. Gates Send. |
-| `callEnded` | Call is over for any reason; the call screen closes on it only after a user hang-up |
+| `callEnded` | Call is over for any reason; the call screen closes on it only after a user hang-up with no `endNotice` |
+| `endNotice` | Set when the user hung up but the dispatcher may not know: `call-ending` reasons `not-answered`, `tts-failed`, `fallback-timeout`, a failed `/end-call` request (shown as `tts-failed`), or the app's own 45 s wait (shown as `fallback-timeout`; it normally fires before the server's). The screen stays open with it until Close |
+| `isReconnecting` | The `/app` socket dropped; cleared by the server's `registered`. The screen shows "Reconnecting…" over `callStatus` (which keeps updating underneath) only while the app's leg is up and the user isn't hanging up |
+| `nowPlaying` | Text and target the server is playing into the call; drives the banner. Cleared when the socket drops, since its `stop` could be missed |
 | `callFailed` | Call ended before the dispatcher answered and not by the user's hang-up (set in `hangUp()` when `!isEnding && !dispatcherConnected`). The call screen shows "Couldn't connect" with Try again; `rootView` bumps `callAttempt`, and `.id(callAttempt)` rebuilds `ChatViewTest` with a fresh manager that dials again |
 | `currentSessionId` | Cleared by `hangUp()`; async callbacks compare against it so stale ones are ignored |
 
@@ -164,11 +168,16 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   concurrent `load()` calls share one in-flight load. A `generate()` that hangs leaves
   `running` true, and simplify then does nothing until the app is relaunched.
 - **Status vs activity on the call screen.** The status line is always the connection state
-  (`callStatus`); what's happening (the app reading the user's reply aloud, a photo being
-  analyzed, an error) goes in the banner. The server's `speaking` event means the app's
-  speech is playing into the call (the intro, a reply, or the goodbye), never the dispatcher
-  talking, so the banner doesn't say which. After the call ends, failed replies say "Not
-  delivered" with no retry and aren't buttons.
+  (`callStatus`, or "Reconnecting…"); what's happening (the app reading the user's reply
+  aloud, a photo being analyzed, an error) goes in the banner. The server's `speaking` event
+  means the app's speech is playing into the call (the intro, a reply, or the goodbye), never
+  the dispatcher talking. The server doesn't label which, so `speakingText(for:)` matches
+  the text: a user message, or the fixed openings of `playIntroMessage` and `/end-call` in
+  `server.js`. If that wording changes there, change it here too; until then the banner
+  falls back to general text. After the call ends, failed replies say "Not delivered" with
+  no retry and aren't buttons.
+- **Only the current socket may reconnect.** `socketDropped` ignores a socket that was closed
+  or replaced: it reports its own failure too, and used to open a second connection.
 - **Home screen numbers:** saved numbers scroll in one row; Custom and Contacts sit on their
   own row so they're always visible.
 - **Phone numbers:** dial with E.164 (`SecretsHelper.normalizeToE164`), show with
