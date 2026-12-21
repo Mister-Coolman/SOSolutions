@@ -28,10 +28,9 @@ class LLMEvaluator {
     /// Distinct failure marker from the most recent `generate()` call (`nil` on success).
     var lastError: String?
     var modelInfo = ""
-    /// Qwen 2.5 3B (4-bit, ~1.67 GB) follows the rewrite-only prompt more reliably than 1.5B.
-    /// `LLMRegistry` in mlx-swift-examples 2.29.1 ships 1.5B and 7B presets only, so construct
-    /// directly via `ModelConfiguration(id:)` (uses the same `qwen2` architecture).
-    let modelConfiguration = ModelConfiguration(id: "mlx-community/Qwen2.5-3B-Instruct-4bit")
+    /// Qwen 3 1.7B (4-bit, ~938 MB) with thinking disabled via `enable_thinking: false`.
+    /// Swapping to a fine-tuned/post-trained Qwen 3 1.7B MLX repo only changes this property.
+    let modelConfiguration = LLMRegistry.qwen3_1_7b_4bit
     let generateParameters = GenerateParameters(temperature: 0.2)
     let generationTimeout: Duration = .seconds(20)
     let maxTokens = 512
@@ -195,7 +194,8 @@ class LLMEvaluator {
                             messages: [
                                 ["role": "system", "content": systemPrompt],
                                 ["role": "user", "content": prompt],
-                            ]))
+                            ],
+                            additionalContext: ["enable_thinking": false]))
                     return try MLXLMCommon.generate(
                         input: input, parameters: parameters, context: context
                     ) { tokens in

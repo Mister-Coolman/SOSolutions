@@ -18,7 +18,7 @@ file current: update it in any PR that changes structure.
 | [`SOSolutions/Chat/VoIPView.swift`](../SOSolutions/Chat/VoIPView.swift) | `TwilioVoiceManager`: token, Twilio Voice SDK call, `/app` WebSocket, server POSTs, call state (`callEnded`, `dispatcherConnected`, `callFailed`) |
 | [`SOSolutions/Chat/LocationManager.swift`](../SOSolutions/Chat/LocationManager.swift) | Best-accuracy fix within ~3.5 s, reverse-geocoded into a `LocationFix` (address, landmark, coordinates, accuracy; `spoken` for the dispatcher, `short` for the screen) |
 | [`SOSolutions/Camera Testing/`](../SOSolutions/Camera%20Testing/) | **Production code** despite the folder name: `CameraPicker` and `FireworksService` (photo → 3 suggestions via the server) |
-| [`SOSolutions/LLMEvaluator.swift`](../SOSolutions/LLMEvaluator.swift) | On-device simplifier (MLX, `mlx-community/Qwen2.5-3B-Instruct-4bit`, temperature `0.2`, 20 s timeout, downloaded on first use); one `LLMEvaluator.shared` so a retried call screen doesn't load a second copy |
+| [`SOSolutions/LLMEvaluator.swift`](../SOSolutions/LLMEvaluator.swift) | On-device simplifier (MLX, `LLMRegistry.qwen3_1_7b_4bit`, `enable_thinking: false`, temperature `0.2`, 20 s timeout, downloaded on first use); one `LLMEvaluator.shared` so a retried call screen doesn't load a second copy |
 | [`SOSolutions/AppAttestManager.swift`](../SOSolutions/AppAttestManager.swift) | App Attest key + 4-hour bearer token for server requests |
 | [`SOSolutions/SecretsHelper.swift`](../SOSolutions/SecretsHelper.swift) | Config from xcconfig/Info.plist (`SERVER_BASE_URL`, `APP_API_KEY`, `PHONE_NUMBERS`), E.164 normalization, `serverRequest(url:)` (adds auth headers) |
 | `SOSolutions/Info.plist`, `*.entitlements` | Usage descriptions live mostly in build settings (`INFOPLIST_KEY_*`); App Attest is in Release (`production`) but not Debug (see Sharp edges) |
@@ -162,10 +162,9 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   `ScrollView` must have a height cap, or it can push hang-up and the message box off screen.
 - **One on-device model for the app.** `LLMEvaluator.shared` is used by every call screen;
   concurrent `load()` calls share one in-flight load. `modelConfiguration` uses
-  `mlx-community/Qwen2.5-3B-Instruct-4bit` (~1.67 GB 4-bit weights; `LLMRegistry` in
-  `mlx-swift-examples` 2.29.1 ships 1.5B and 7B presets only, so it is constructed directly
-  via `ModelConfiguration(id:)`). If 4 GB RAM devices hit jetsam during a call, swap
-  `modelConfiguration` back to `LLMRegistry.qwen2_5_1_5b` (~839 MB). `generate()` runs at
+  `LLMRegistry.qwen3_1_7b_4bit` (~938 MB 4-bit weights) with `additionalContext: ["enable_thinking": false]`
+  so Qwen 3 skips `<think>` blocks and outputs the rewrite directly; swapping to a
+  fine-tuned Qwen 3 1.7B MLX model only changes `modelConfiguration`. `generate()` runs at
   temperature `0.2` with a 20 s timeout (`generationTimeout`), resets `running` in a `defer`,
   and records failures in `lastError` (leaving `output` empty) so `ChatViewTest` shows
   "Unable to simplify (tap to retry)" instead of raw error text.
