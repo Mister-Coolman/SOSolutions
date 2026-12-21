@@ -1229,8 +1229,8 @@ struct ChatViewTest: View {
                 messages[i].showSimple = false
                 return
             }
-            if output.isEmpty {
-                print("LLM: output empty after generate — model likely stuck or not supported")
+            if llm.lastError != nil || output.isEmpty {
+                print("LLM: simplification failed (\(llm.lastError ?? "empty output"))")
                 messages[i].simpleText = Self.simplifyFailedText
             } else {
                 messages[i].simpleText = output

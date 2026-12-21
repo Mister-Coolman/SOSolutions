@@ -5,6 +5,7 @@
 //  Created by Arjun Rangarajan on 2/10/26.
 //
 
+import Foundation
 import SwiftUI
 import MLX
 import MLXLMCommon
@@ -15,14 +16,24 @@ import Tokenizers
 @Observable
 @MainActor
 class LLMEvaluator {
-    /// One model for the app: a retried call screen must not load a second 1.5B copy.
+    /// One model for the app: a retried call screen must not load a second copy.
     static let shared = LLMEvaluator()
+
+    enum GenerationError: Error {
+        case timedOut
+    }
 
     var running = false
     var output = ""
+    /// Distinct failure marker from the most recent `generate()` call (`nil` on success).
+    var lastError: String?
     var modelInfo = ""
-    let modelConfiguration = LLMRegistry.qwen2_5_1_5b
-    let generateParameters = GenerateParameters(temperature: 0.6)
+    /// Qwen 2.5 3B (4-bit, ~1.67 GB) follows the rewrite-only prompt more reliably than 1.5B.
+    /// `LLMRegistry` in mlx-swift-examples 2.29.1 ships 1.5B and 7B presets only, so construct
+    /// directly via `ModelConfiguration(id:)` (uses the same `qwen2` architecture).
+    let modelConfiguration = ModelConfiguration(id: "mlx-community/Qwen2.5-3B-Instruct-4bit")
+    let generateParameters = GenerateParameters(temperature: 0.2)
+    let generationTimeout: Duration = .seconds(20)
     let maxTokens = 512
     let displayEveryNTokens = 4
 
@@ -35,6 +46,55 @@ class LLMEvaluator {
     /// A load in progress. Callers that arrive meanwhile (a retried call screen, generate())
     /// wait for it instead of starting a second download/copy of the model.
     private var loadTask: Task<ModelContainer, Error>?
+    private var generationID = 0
+
+    @MainActor
+    private final class TimeoutBox<T: Sendable> {
+        private var continuation: CheckedContinuation<T, Error>?
+        var workTask: Task<Void, Never>?
+        var timeoutTask: Task<Void, Never>?
+
+        init(_ continuation: CheckedContinuation<T, Error>) {
+            self.continuation = continuation
+        }
+
+        func finish(_ result: Result<T, Error>) {
+            guard let continuation else { return }
+            self.continuation = nil
+            workTask?.cancel()
+            timeoutTask?.cancel()
+            workTask = nil
+            timeoutTask = nil
+            continuation.resume(with: result)
+        }
+    }
+
+    private func withTimeout<T: Sendable>(
+        _ duration: Duration,
+        operation: @escaping @MainActor () async throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            let box = TimeoutBox(continuation)
+
+            box.workTask = Task { @MainActor in
+                do {
+                    let value = try await operation()
+                    box.finish(.success(value))
+                } catch {
+                    box.finish(.failure(error))
+                }
+            }
+
+            box.timeoutTask = Task { @MainActor in
+                do {
+                    try await Task.sleep(for: duration)
+                    box.finish(.failure(GenerationError.timedOut))
+                } catch {
+                    // Cancelled when workTask completes first.
+                }
+            }
+        }
+    }
 
     func load() async throws -> ModelContainer {
         if case .loaded(let modelContainer) = loadState {
@@ -86,7 +146,12 @@ class LLMEvaluator {
         }
 
         running = true
+        defer { running = false }
+
+        generationID += 1
+        let runID = generationID
         self.output = ""
+        self.lastError = nil
         print("LLM: generate() started")
 
         let systemPrompt: String = """
@@ -116,31 +181,45 @@ class LLMEvaluator {
             Output: "Where is the cut, and how deep does it look?"
         """
         do {
-            let modelContainer = try await load()
-            MLXRandom.seed(UInt64(Date.timeIntervalSinceReferenceDate * 1000))
-            let result = try await modelContainer.perform { context in
-                let input = try await context.processor.prepare(
-                    input: .init(
-                        messages: [
-                            ["role": "system", "content": systemPrompt],
-                            ["role": "user", "content": prompt],
-                        ]))
-                return try MLXLMCommon.generate(
-                    input: input, parameters: generateParameters, context: context
-                ) { tokens in
-                    // Show the text in the view as it generates
-                    if tokens.count % displayEveryNTokens == 0 {
-                        let text = context.tokenizer.decode(tokens: tokens)
-                        Task { @MainActor in
-                            self.output = text
+            let result = try await withTimeout(generationTimeout) { [self] in
+                let modelContainer = try await self.load()
+                try Task.checkCancellation()
+                MLXRandom.seed(UInt64(Date.timeIntervalSinceReferenceDate * 1000))
+                let parameters = self.generateParameters
+                let maxTokens = self.maxTokens
+                let displayEveryNTokens = self.displayEveryNTokens
+
+                let generated = try await modelContainer.perform { context in
+                    let input = try await context.processor.prepare(
+                        input: .init(
+                            messages: [
+                                ["role": "system", "content": systemPrompt],
+                                ["role": "user", "content": prompt],
+                            ]))
+                    return try MLXLMCommon.generate(
+                        input: input, parameters: parameters, context: context
+                    ) { tokens in
+                        if Task.isCancelled {
+                            return .stop
+                        }
+                        // Show the text in the view as it generates
+                        if tokens.count % displayEveryNTokens == 0 {
+                            let text = context.tokenizer.decode(tokens: tokens)
+                            Task { @MainActor in
+                                if self.generationID == runID && self.running {
+                                    self.output = text
+                                }
+                            }
+                        }
+                        if tokens.count >= maxTokens {
+                            return .stop
+                        } else {
+                            return .more
                         }
                     }
-                    if tokens.count >= maxTokens {
-                        return .stop
-                    } else {
-                        return .more
-                    }
                 }
+                try Task.checkCancellation()
+                return generated
             }
 
             if result.output != self.output {
@@ -150,9 +229,12 @@ class LLMEvaluator {
 
         } catch {
             print("LLM: error — \(error)")
-            output = "Failed: \(error)"
+            self.output = ""
+            if case GenerationError.timedOut = error {
+                self.lastError = "Generation timed out"
+            } else {
+                self.lastError = String(describing: error)
+            }
         }
-
-        running = false
     }
 }
