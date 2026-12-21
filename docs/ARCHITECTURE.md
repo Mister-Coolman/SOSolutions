@@ -68,9 +68,11 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
 
 ## Sharp edges
 
-- **Location reaches the dispatcher by voice.** There is no per-call emergency location in
-  Twilio (an E911 address is registered on the calling number, and changing it takes ~30
-  min), so the location goes in the spoken intro (`/start-session`'s `location`, inside
+- **Location reaches the dispatcher by voice only, by design.** The call goes to the PSAP
+  over Twilio's PSTN, which carries no location data: NG911 (SIP with a PIDF-LO location
+  body) isn't supported by Twilio, and there is no per-call emergency location in Twilio
+  (an E911 address is registered on the calling number, and changing it takes ~30 min).
+  So the location goes in the spoken intro (`/start-session`'s `location`, inside
   "They are located at … .") and as messages. `TwilioVoiceManager` holds the dispatcher dial
   until the location is final or 5 s after it was requested; coordinates go out if the
   address isn't ready, and a location that misses the intro is sent as a message once the
@@ -81,6 +83,11 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   - A request that joins a running lookup restarts its window, so a manual "Send my
     location" gets a sample from about the tap onward; the earlier best sample (up to 15 s
     old) is used only if no newer one comes, rather than "couldn't find your location".
+  - `LocationFix.spoken` always ends with the coordinates, also when there's an address
+    (an address alone can be wrong or vague) and when reverse geocoding fails (then it's
+    coordinates only): "…; GPS latitude 42.6530 north, longitude 73.7570 west, accurate
+    within 30 meters". Hemispheres are words so the voice doesn't read "minus"; 4 decimals
+    is about 11 m.
   - `LocationManager` ignores fixes from before the lookup started (iOS hands over a cached,
     possibly hours-old fix first), and above 100 m accuracy (e.g. Precise Location off)
     gives the town only, not a guessed street. With reduced accuracy it asks for temporary
