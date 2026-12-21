@@ -43,6 +43,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     private var manuallyClosedSocket = false
 
     private var currentSessionId: String?
+    /// Keeps the ended call's sessionId so already-queued final transcripts from
+    /// this call can still land after `hangUp()` clears `currentSessionId`.
+    private var lastSessionId: String?
     /// The text the server is playing now. The server sends no per-item "finished": an
     /// item played when the next `start` or a `stop` arrives with no `error` for it first.
     private var playingText: String?
@@ -165,6 +168,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
         let sessionId = UUID().uuidString
         currentSessionId = sessionId
+        lastSessionId = sessionId
         pendingPhoneNumber = trimmed
         calleeCallSid = nil
         // The location state (introLocation, locationRequestedAt) is per call screen:
@@ -527,7 +531,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             let isFinal = json["isFinal"] as? Bool ?? false
 
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.currentSessionId == sessionId else { return }
+                guard let self,
+                      self.currentSessionId == sessionId || (self.currentSessionId == nil && self.lastSessionId == sessionId)
+                else { return }
                 // Only the dispatcher's line is transcribed, and only after they
                 // pick up, so hearing them means they've answered — even if every
                 // answer/join event was missed.
