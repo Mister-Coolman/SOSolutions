@@ -38,8 +38,9 @@ struct LocationFix: Equatable {
         return "\(place) (±\(Self.roundedMeters(accuracyMeters)) m)"
     }
 
+    // "Within" is a bound: round up, so 11.8 m is said as 15, not 10.
     private var accuracyPhrase: String {
-        let meters = Self.roundedMeters(accuracyMeters)
+        let meters = max(5, Int((accuracyMeters / 5).rounded(.up)) * 5)
         return accuracyMeters > 100
             ? "accurate only within \(meters) meters"
             : "accurate within \(meters) meters"
