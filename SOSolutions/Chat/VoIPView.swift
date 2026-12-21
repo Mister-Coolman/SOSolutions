@@ -722,6 +722,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         print("APP CALL DISCONNECTED, sid:", call.sid, "error:", error?.localizedDescription ?? "none")
         // hangUp() already set the final status if we ended the call ourselves.
         guard !callEnded else { return }
+        // Our connection dropped while hanging up: the goodbye may not have been heard.
+        if error != nil, isEnding {
+            let notice = "Call dropped. We can't confirm the dispatcher heard the goodbye."
+            endNotice = notice
+            hangUp(status: notice)
+            return
+        }
         // We didn't end it, so the conference ended because the dispatcher left.
         hangUp(status: error != nil ? "Call dropped" : "Dispatcher hung up")
     }
