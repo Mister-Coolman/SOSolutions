@@ -491,6 +491,7 @@ struct ChatViewTest: View {
 
                 Button("Dismiss") {
                     descriptions.removeAll()
+                    currentIndex = 0
                 }
                 .font(.subheadline)
                 .buttonStyle(.plain)
@@ -500,7 +501,7 @@ struct ChatViewTest: View {
             // header (hang-up, status) and the message box off the screen.
             ScrollView {
                 // Guarded: a new photo can return fewer suggestions than the old index.
-                Text(descriptions.indices.contains(currentIndex) ? descriptions[currentIndex] : descriptions[0])
+                Text(descriptions.indices.contains(currentIndex) ? descriptions[currentIndex] : (descriptions.first ?? ""))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .multilineTextAlignment(.leading)
                     .foregroundStyle(.primary)
@@ -529,9 +530,11 @@ struct ChatViewTest: View {
     }
 
     private func useSuggestion() {
-        guard descriptions.indices.contains(currentIndex) else { return }
-        inputText = descriptions[currentIndex]
+        let index = descriptions.indices.contains(currentIndex) ? currentIndex : 0
+        guard descriptions.indices.contains(index) else { return }
+        inputText = descriptions[index]
         descriptions.removeAll()
+        currentIndex = 0
         // The composer is disabled once the call is over: don't open a keyboard into it.
         if !voiceManager.callEnded { composerFocusRequest += 1 }
     }
@@ -717,6 +720,7 @@ struct ChatViewTest: View {
 
     // A reply the dispatcher didn't hear: tell VoiceOver users, once per failure.
     private func markFailed(at index: Int) {
+        guard messages.indices.contains(index) else { return }
         let id = messages[index].id
         if locationMessageIDs[id] != nil {
             locationSentShort = nil
@@ -848,7 +852,7 @@ struct ChatViewTest: View {
             if willRetry {
                 locationManager.requestFix(maxWait: 15) { retry in
                     // "Send my location" joined this lookup and sends it itself.
-                    guard !isRefreshingLocation else { return }
+                    guard !isRefreshingLocation, !voiceManager.callEnded else { return }
                     guard let retry, currentFix == nil else {
                         if retry == nil, currentFix == nil {
                             locationLookup = .unavailable
@@ -1104,7 +1108,7 @@ struct ChatViewTest: View {
     // The text after the first `count` characters, starting at a word boundary: if
     // "Unit 12" became "Unit 123", announce "123", not "3".
     private func newWords(in text: String, after count: Int) -> String {
-        guard count < text.count else { return "" }
+        guard count >= 0, count < text.count else { return "" }
         var start = text.index(text.startIndex, offsetBy: count)
         // Walk back only when the new text starts inside a word (no space on either side).
         while start > text.startIndex, !text[start].isWhitespace,
