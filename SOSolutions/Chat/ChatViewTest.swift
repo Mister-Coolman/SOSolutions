@@ -430,7 +430,7 @@ struct ChatViewTest: View {
                     .textSelection(.enabled)
 
                 if !message.wrappedValue.isUser {
-                    Text(message.wrappedValue.showSimple ? "Tap to show original" : "Tap to simplify")
+                    Text(simplifyFootnote(for: message.wrappedValue))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else if message.wrappedValue.sendFailed {
@@ -664,10 +664,10 @@ struct ChatViewTest: View {
         if message.isUser {
             return spoken("You: \(message.text)", message.sendFailed ? "Not delivered." : nil)
         }
-        if message.showSimple && message.simpleText == Self.simplifyingText {
+        if message.simpleText == Self.simplifyingText {
             return spoken("Dispatcher: \(message.text)", "Simplifying.")
         }
-        if message.showSimple && message.simpleText == Self.simplifyFailedText {
+        if message.simpleText == Self.simplifyFailedText {
             return spoken("Dispatcher: \(message.text)", "Couldn't simplify.")
         }
         let shown = shownWords(for: message)
@@ -748,10 +748,17 @@ struct ChatViewTest: View {
     }
 
     private func displayText(for message: Message) -> String {
-        if message.showSimple, let simpleText = message.simpleText, !simpleText.isEmpty {
-            return simpleText
+        shownWords(for: message)
+    }
+
+    private func simplifyFootnote(for message: Message) -> String {
+        if message.simpleText == Self.simplifyingText {
+            return Self.simplifyingText
         }
-        return message.text
+        if message.simpleText == Self.simplifyFailedText {
+            return Self.simplifyFailedText
+        }
+        return message.showSimple ? "Tap to show original" : "Tap to simplify"
     }
 
     // MARK: - Start Call
@@ -1211,9 +1218,9 @@ struct ChatViewTest: View {
         let originalText = message.wrappedValue.text
         simplifyingMessageID = messageID
 
-        // Show immediate feedback so it's clear the tap registered
+        // Show immediate feedback in the footnote while keeping the dispatcher's text visible
         message.wrappedValue.simpleText = Self.simplifyingText
-        message.wrappedValue.showSimple = true
+        message.wrappedValue.showSimple = false
 
         print("LLM: tap registered — requesting simplification")
         Task { @MainActor in
@@ -1232,10 +1239,11 @@ struct ChatViewTest: View {
             if llm.lastError != nil || output.isEmpty {
                 print("LLM: simplification failed (\(llm.lastError ?? "empty output"))")
                 messages[i].simpleText = Self.simplifyFailedText
+                messages[i].showSimple = false
             } else {
                 messages[i].simpleText = output
+                messages[i].showSimple = true
             }
-            messages[i].showSimple = true
         }
     }
 }
