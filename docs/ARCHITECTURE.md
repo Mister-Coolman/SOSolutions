@@ -18,7 +18,7 @@ file current: update it in any PR that changes structure.
 | [`SOSolutions/Chat/VoIPView.swift`](../SOSolutions/Chat/VoIPView.swift) | `TwilioVoiceManager`: token, Twilio Voice SDK call, `/app` WebSocket, server POSTs, call state (`callEnded`, `dispatcherConnected`, `callFailed`) |
 | [`SOSolutions/Chat/LocationManager.swift`](../SOSolutions/Chat/LocationManager.swift) | Best-accuracy fix within ~3.5 s, reverse-geocoded into a `LocationFix` (address, landmark, coordinates, accuracy; `spoken` for the dispatcher, `short` for the screen) |
 | [`SOSolutions/Camera Testing/`](../SOSolutions/Camera%20Testing/) | **Production code** despite the folder name: `CameraPicker` and `FireworksService` (photo → 3 suggestions via the server) |
-| [`SOSolutions/LLMEvaluator.swift`](../SOSolutions/LLMEvaluator.swift) | On-device simplifier (MLX, `LLMRegistry.qwen2_5_1_5b`, downloaded on first use); one `LLMEvaluator.shared` so a retried call screen doesn't load a second copy |
+| [`SOSolutions/LLMEvaluator.swift`](../SOSolutions/LLMEvaluator.swift) | On-device simplifier (MLX, `LLMRegistry.qwen3_1_7b_4bit`, `enable_thinking: false`, temperature `0.2`, 20 s timeout, preloaded at app launch by `rootView`); one `LLMEvaluator.shared` so a retried call screen doesn't load a second copy |
 | [`SOSolutions/AppAttestManager.swift`](../SOSolutions/AppAttestManager.swift) | App Attest key + 4-hour bearer token for server requests |
 | [`SOSolutions/SecretsHelper.swift`](../SOSolutions/SecretsHelper.swift) | Config from xcconfig/Info.plist (`SERVER_BASE_URL`, `APP_API_KEY`, `PHONE_NUMBERS`), E.164 normalization, `serverRequest(url:)` (adds auth headers) |
 | `SOSolutions/Info.plist`, `*.entitlements` | Usage descriptions live mostly in build settings (`INFOPLIST_KEY_*`); App Attest is in Release (`production`) but not Debug (see Sharp edges) |
@@ -167,9 +167,16 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   `dynamicTypeSize.isAccessibilitySize` and is capped at `.accessibility2`; the photo
   suggestion is a scroll view capped at 140 pt. Anything placed outside the message list's
   `ScrollView` must have a height cap, or it can push hang-up and the message box off screen.
-- **One on-device model for the app.** `LLMEvaluator.shared` is used by every call screen;
-  concurrent `load()` calls share one in-flight load. A `generate()` that hangs leaves
-  `running` true, and simplify then does nothing until the app is relaunched.
+- **One on-device model for the app.** `LLMEvaluator.shared` is preloaded on app launch in
+  `rootView` (before the first call) and shared by every call screen;
+  concurrent `load()` calls share one in-flight load. `modelConfiguration` uses
+  `LLMRegistry.qwen3_1_7b_4bit` (~938 MB 4-bit weights) with `additionalContext: ["enable_thinking": false]`
+  so Qwen 3 skips `<think>` blocks and outputs the rewrite directly; swapping to a
+  fine-tuned Qwen 3 1.7B MLX model only changes `modelConfiguration`. `generate()` runs at
+  temperature `0.2` with a 20 s timeout (`generationTimeout`), resets `running` in a `defer`,
+  and records failures in `lastError` (leaving `output` empty) so `ChatViewTest` keeps the
+  dispatcher's original text visible and shows "Unable to simplify (tap to retry)" in the
+  bubble footnote instead of raw error text.
 - **Status vs activity on the call screen.** The status line is always the connection state
   (`callStatus`); what's happening (the app reading the user's reply aloud, a photo being
   analyzed, an error) goes in the banner. The server's `speaking` event means the app's
