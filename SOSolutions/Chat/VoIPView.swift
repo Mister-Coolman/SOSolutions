@@ -18,6 +18,20 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     /// The call ended before the dispatcher answered, and not because the user hung up
     /// (couldn't start, couldn't connect, busy, no answer). The screen offers Try again.
     @Published private(set) var callFailed: Bool = false
+    /// The /app WebSocket dropped and the server hasn't registered us again yet. The voice
+    /// call may still be up, but transcripts and call events don't arrive meanwhile.
+    @Published private(set) var isReconnecting: Bool = false
+    /// What the server is playing into the call now. Cleared when the socket drops, since
+    /// its `stop` could be missed.
+    @Published private(set) var nowPlaying: SpokenItem?
+    /// Set when the user hung up but the dispatcher may not know (no answer, goodbye not
+    /// played or not confirmed). The screen stays open to show it.
+    @Published private(set) var endNotice: String?
+
+    struct SpokenItem: Equatable {
+        let text: String
+        let target: String
+    }
 
     // MARK: - Chat screen callbacks
     // Transcription updates: (text, isFinal)
@@ -40,7 +54,6 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
     private var reconnectAttempt: Int = 0
     private var callCancelled = false
-    private var manuallyClosedSocket = false
 
     private var currentSessionId: String?
     /// Keeps the ended call's sessionId so already-queued final transcripts from
@@ -178,6 +191,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         pstnWaitWork = nil
         introLocationSent = nil
         playingText = nil
+        nowPlaying = nil
+        endNotice = nil
+        isReconnecting = false
         reconnectAttempt = 0
         isEnding = false
         callEnded = false
@@ -238,9 +254,31 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         isMuted = false
         dispatcherConnected = false
         playingText = nil // never heard to the end: not confirmed
+        nowPlaying = nil
+        isReconnecting = false
         disconnectWebSocket()
         updateStatus(status, color: .gray)
         callEnded = true
+    }
+
+    // The end of the user's own hang-up. `reason` is the server's `call-ending` reason;
+    // none means the goodbye played.
+    private func finishHangUp(reason: String?) {
+        guard !callEnded else { return }
+        switch reason {
+        case "not-answered":
+            // The server also sends this when the dispatcher answered and then left.
+            endNotice = dispatcherConnected
+                ? "Call ended. The dispatcher had already left."
+                : "Call ended before the dispatcher answered"
+        case "tts-failed":
+            endNotice = "Call ended. We couldn't tell the dispatcher you hung up."
+        case "fallback-timeout":
+            endNotice = "Call ended. We can't confirm the dispatcher heard the goodbye."
+        default:
+            break
+        }
+        hangUp(status: endNotice ?? "Call ended", failed: false)
     }
 
     private func finishPlaying() {
@@ -277,18 +315,22 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 print("end-call request failed: \(error?.localizedDescription ?? "HTTP \(status)")")
                 DispatchQueue.main.async {
                     guard let self, self.currentSessionId == sessionId else { return }
-                    self.hangUp()
+                    // No goodbye: the server answers 500 when it couldn't play it (this can
+                    // arrive before its 'call-ending'), and if the request itself failed,
+                    // hanging up now ends the conference before one could play.
+                    self.finishHangUp(reason: "tts-failed")
                 }
             }
             // On success, wait for the 'call-ending' WS message
         }
 
         // Safety net: hang up after 45s even if the WS message never arrives.
-        // Tied to this session so it can never end a later call.
+        // Tied to this session so it can never end a later call. Usually fires before the
+        // server's own 'fallback-timeout' (45 s or more, counted from the goodbye's start).
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, self.currentSessionId == sessionId else { return }
             print("Graceful hangup timeout — disconnecting")
-            self.hangUp()
+            self.finishHangUp(reason: "fallback-timeout")
         }
         hangUpTimeout?.cancel()
         hangUpTimeout = timeout
@@ -437,11 +479,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
 
         guard let url = components.url else { return }
 
-        stopPingTimer()
-        webSocket?.cancel(with: .goingAway, reason: nil)
-        urlSession?.invalidateAndCancel()
-
-        manuallyClosedSocket = false
+        disconnectWebSocket()
         let session = URLSession(configuration: .default)
         let socket = session.webSocketTask(with: SecretsHelper.serverRequest(url: url))
         urlSession = session
@@ -490,27 +528,31 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             case .failure(let error):
                 print("WebSocket error: \(error.localizedDescription)")
                 DispatchQueue.main.async { [weak self] in
-                    guard let self,
-                          self.webSocket === socket,
-                          !self.manuallyClosedSocket,
-                          !self.callEnded,
-                          self.currentSessionId == sessionId else { return }
-
-                    self.reconnectAttempt = min(self.reconnectAttempt + 1, 4)
-                    let delay = pow(2.0, Double(self.reconnectAttempt))
-
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                        guard let self,
-                              self.webSocket === socket,
-                              !self.manuallyClosedSocket,
-                              !self.callEnded,
-                              self.currentSessionId == sessionId else { return }
-                        // Events in the gap (an item's error) are lost: never confirm what was playing.
-                        self.playingText = nil
-                        self.connectWebSocket(sessionId: sessionId)
-                    }
+                    self?.socketDropped(socket, retryNow: false)
                 }
             }
+        }
+    }
+
+    // Reconnects after `socket` failed. Ignored unless it's still the current one: a socket
+    // we closed or already replaced also reports a failure, and must not start a second one.
+    private func socketDropped(_ socket: URLSessionWebSocketTask, retryNow: Bool) {
+        guard socket === webSocket, let sessionId = currentSessionId else { return }
+        disconnectWebSocket()
+        isReconnecting = true
+        // Events in the gap (an item's error) are lost: never confirm what was playing.
+        playingText = nil
+        nowPlaying = nil
+
+        if retryNow {
+            connectWebSocket(sessionId: sessionId)
+            return
+        }
+        reconnectAttempt = min(reconnectAttempt + 1, 4)
+        let delay = pow(2.0, Double(reconnectAttempt))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.webSocket == nil, self.currentSessionId == sessionId else { return }
+            self.connectWebSocket(sessionId: sessionId)
         }
     }
 
@@ -551,23 +593,27 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             let failedText = (state == "error" && json["reason"] as? String == "announcement-failed")
                 ? json["text"] as? String : nil
             let text = json["text"] as? String
+            let target = json["target"] as? String ?? "callee"
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.currentSessionId == sessionId, !self.callEnded else { return }
                 switch state {
                 case "start":
                     self.finishPlaying()
+                    self.nowPlaying = SpokenItem(text: text ?? "", target: target)
                     if let text, !text.isEmpty {
                         self.playingText = text
                         self.onPlaybackStarted?(text)
                     }
                 case "stop":
                     self.finishPlaying()
+                    self.nowPlaying = nil
                 case "error":
                     // The playing item failed, or (an older server, no text) maybe it did:
                     // either way it must not be confirmed. Another item's error (dropped
                     // from the queue before it started) leaves the playing one alone, unless
                     // it has the same text: then neither is confirmed (the safe side).
                     if text == nil || text == self.playingText { self.playingText = nil }
+                    if text == nil || text == self.nowPlaying?.text { self.nowPlaying = nil }
                 default:
                     break
                 }
@@ -636,6 +682,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 guard let self, self.currentSessionId == sessionId, !self.callEnded else { return }
                 switch event {
                 case "registered":
+                    self.isReconnecting = false
                     if self.calleeCallSid == nil, let calleeSid {
                         self.calleeCallSid = calleeSid
                     }
@@ -655,22 +702,11 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
             }
 
         case "call-ending":
+            // The goodbye played, or (with a reason) couldn't: disconnect now.
             let reason = json["reason"] as? String
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.currentSessionId == sessionId, !self.callEnded else { return }
-                switch reason {
-                case "not-answered":
-                    self.hangUp(status: "Call canceled", failed: false)
-                case "tts-failed":
-                    print("call-ending: goodbye TTS failed — disconnecting")
-                    self.hangUp(status: "Call ended (goodbye unavailable)", failed: false)
-                case "fallback-timeout":
-                    print("call-ending: goodbye announcement timed out — disconnecting")
-                    self.hangUp(status: "Call ended", failed: false)
-                default:
-                    // Server finished playing the goodbye TTS — safe to disconnect now.
-                    self.hangUp(status: "Call ended", failed: false)
-                }
+                self.finishHangUp(reason: reason)
             }
 
         default:
@@ -683,19 +719,12 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         pingTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             guard let self,
                   self.webSocket === socket,
-                  !self.manuallyClosedSocket,
                   self.currentSessionId == sessionId else { return }
             socket.sendPing { [weak self] error in
                 guard let error else { return }
                 print("WebSocket ping failed: \(error.localizedDescription)")
                 DispatchQueue.main.async {
-                    guard let self,
-                          self.webSocket === socket,
-                          !self.manuallyClosedSocket,
-                          !self.callEnded,
-                          self.currentSessionId == sessionId else { return }
-                    self.playingText = nil
-                    self.connectWebSocket(sessionId: sessionId)
+                    self?.socketDropped(socket, retryNow: true)
                 }
             }
         }
@@ -710,7 +739,6 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     }
 
     private func disconnectWebSocket() {
-        manuallyClosedSocket = true
         stopPingTimer()
         webSocket?.cancel(with: .goingAway, reason: nil)
         webSocket = nil
@@ -751,6 +779,13 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         print("APP CALL DISCONNECTED, sid:", call.sid, "error:", error?.localizedDescription ?? "none")
         // hangUp() already set the final status if we ended the call ourselves.
         guard !callEnded else { return }
+        // Our connection dropped while hanging up: the goodbye may not have been heard.
+        if error != nil, isEnding {
+            let notice = "Call dropped. We can't confirm the dispatcher heard the goodbye."
+            endNotice = notice
+            hangUp(status: notice)
+            return
+        }
         // We didn't end it, so the conference ended because the dispatcher left.
         hangUp(status: error != nil ? "Call dropped" : "Dispatcher hung up")
     }
