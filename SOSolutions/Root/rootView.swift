@@ -30,6 +30,11 @@ struct rootView: View {
                 mainView(inChat: $inChat, callNumber: $callNumber)
             }
         }
+        .task {
+            // Pre-download and load the on-device simplifier at app launch so it is ready
+            // before the user places their first call (coalesced via LLMEvaluator.shared).
+            try? await LLMEvaluator.shared.load()
+        }
         .onAppear {
            //  checkForExistingUser()
         }
