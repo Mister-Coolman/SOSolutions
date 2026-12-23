@@ -13,9 +13,10 @@ struct LocationFix: Equatable {
     var accuracyMeters: Double
 
     /// For the dispatcher: the address (and a landmark), then coordinates a dispatcher can
-    /// type into a map, and how accurate they are. Written out ("north", "west") so the
-    /// text-to-speech voice doesn't read "minus". No final period: the server's intro puts
-    /// it inside "They are located at … ."
+    /// type into a map, and how accurate they are. Coordinates are always included, with
+    /// or without an address: voice is the only way location reaches the dispatcher.
+    /// Written out ("north", "west") so the text-to-speech voice doesn't read "minus". No
+    /// final period: the server's intro puts it inside "They are located at … ."
     var spoken: String {
         var parts: [String] = []
         if let address {
@@ -37,11 +38,12 @@ struct LocationFix: Equatable {
         return "\(place) (±\(Self.roundedMeters(accuracyMeters)) m)"
     }
 
+    // "Within" is a bound: round up, so 11.8 m is said as 15, not 10.
     private var accuracyPhrase: String {
-        let meters = Self.roundedMeters(accuracyMeters)
+        let meters = max(5, Int((accuracyMeters / 5).rounded(.up)) * 5)
         return accuracyMeters > 100
-            ? "accurate only to about \(meters) meters"
-            : "accurate to about \(meters) meters"
+            ? "accurate only within \(meters) meters"
+            : "accurate within \(meters) meters"
     }
 
     // 4 decimals is about 11 m; absolute value, the hemisphere is said in words.
