@@ -624,9 +624,14 @@ struct ChatViewTest: View {
         profileAutofillTask = Task {
             guard let intent = await llm.classifyMedicalAutofill(dispatcherMessage: dispatcherText),
                   !Task.isCancelled,
-                  intent.aboutCaller,
-                  !intent.fields.isEmpty,
-                  let reply = profile.autofillReply(for: intent.fields) else {
+                  intent.aboutCaller else {
+                return
+            }
+            // Addresses are handled by `locationBar` (GPS + unlabeled saved addresses),
+            // so never auto-suggest a saved home/work address for an emergency location question.
+            let nonAddressFields = intent.fields.filter { $0 != .address }
+            guard !nonAddressFields.isEmpty,
+                  let reply = profile.autofillReply(for: nonAddressFields) else {
                 return
             }
             if !voiceManager.callEnded {

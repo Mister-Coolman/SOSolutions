@@ -185,8 +185,9 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   bubble footnote instead of raw error text. `LLMEvaluator.classifyMedicalAutofill` also
   uses the loaded model (temperature `0.0`, 40-token cap, 8 s timeout, preempted whenever
   user-triggered `generate()` runs) to classify which `MedicalProfile` fields a finalized
-  dispatcher message asks for (`about_caller: true` only); `MedicalProfile.autofillReply(for:)`
-  then formats the exact saved strings deterministically into a height-capped suggestion card
+  dispatcher message asks for (`about_caller: true` only; `.address` is excluded because
+  `locationBar` already handles GPS and unlabeled saved addresses);
+  `MedicalProfile.autofillReply(for:)` then formats the exact saved strings deterministically into a height-capped suggestion card
   above the composer (never auto-sends, never fabricates "none" for empty fields).
 - **Status vs activity on the call screen.** The status line is always the connection state
   (`callStatus`, or "Reconnecting…"); what's happening (the app reading the user's reply
