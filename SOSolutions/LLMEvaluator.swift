@@ -66,20 +66,52 @@ class LLMEvaluator {
     @MainActor
     private final class TimeoutBox<T: Sendable> {
         private var continuation: CheckedContinuation<T, Error>?
+        private var cancelled = false
         var workTask: Task<Void, Never>?
         var timeoutTask: Task<Void, Never>?
 
-        init(_ continuation: CheckedContinuation<T, Error>) {
+        func start(
+            _ continuation: CheckedContinuation<T, Error>,
+            duration: Duration,
+            operation: @escaping @MainActor () async throws -> T
+        ) {
+            if cancelled {
+                continuation.resume(throwing: CancellationError())
+                return
+            }
             self.continuation = continuation
+
+            workTask = Task { @MainActor in
+                do {
+                    let value = try await operation()
+                    self.finish(.success(value))
+                } catch {
+                    self.finish(.failure(error))
+                }
+            }
+
+            timeoutTask = Task { @MainActor in
+                do {
+                    try await Task.sleep(for: duration)
+                    self.finish(.failure(GenerationError.timedOut))
+                } catch {
+                    // Cancelled when workTask completes first or parent cancels.
+                }
+            }
+        }
+
+        func cancel() {
+            cancelled = true
+            finish(.failure(CancellationError()))
         }
 
         func finish(_ result: Result<T, Error>) {
-            guard let continuation else { return }
-            self.continuation = nil
             workTask?.cancel()
             timeoutTask?.cancel()
             workTask = nil
             timeoutTask = nil
+            guard let continuation else { return }
+            self.continuation = nil
             continuation.resume(with: result)
         }
     }
@@ -88,25 +120,14 @@ class LLMEvaluator {
         _ duration: Duration,
         operation: @escaping @MainActor () async throws -> T
     ) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            let box = TimeoutBox(continuation)
-
-            box.workTask = Task { @MainActor in
-                do {
-                    let value = try await operation()
-                    box.finish(.success(value))
-                } catch {
-                    box.finish(.failure(error))
-                }
+        let box = TimeoutBox<T>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                box.start(continuation, duration: duration, operation: operation)
             }
-
-            box.timeoutTask = Task { @MainActor in
-                do {
-                    try await Task.sleep(for: duration)
-                    box.finish(.failure(GenerationError.timedOut))
-                } catch {
-                    // Cancelled when workTask completes first.
-                }
+        } onCancel: {
+            Task { @MainActor in
+                box.cancel()
             }
         }
     }
