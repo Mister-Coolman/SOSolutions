@@ -601,7 +601,8 @@ struct ChatViewTest: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Button {
-                inputText = suggestion
+                let existing = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                inputText = existing.isEmpty ? suggestion : "\(existing) \(suggestion)"
                 profileAutofillSuggestion = nil
                 if !voiceManager.callEnded { composerFocusRequest += 1 }
             } label: {
