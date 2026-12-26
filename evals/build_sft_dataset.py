@@ -360,6 +360,12 @@ GOLD_PAIRS: list[tuple[str, str, str]] = [
      "Stay where you are.", "trap_or_short"),
     ("What is your date of birth?",
      "What is your date of birth?", "trap_or_short"),
+
+    # --- Safety overrides for subtle bad v1 harvested outputs ---
+    ("Place a clean cloth over the wound and maintain continuous pressure without releasing.",
+     "Put a clean cloth on the cut and keep pressing down firmly without letting go.", "instruction"),
+    ("Do not hang up the phone until I confirm that responders are with you.",
+     "Do not hang up the phone until I tell you responders are with you.", "negation_prohibition"),
 ]
 
 # Disjoint Medical History autofill classification pairs: (dispatcher_msg, fields, about_caller)
