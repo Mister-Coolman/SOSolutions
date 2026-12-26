@@ -618,10 +618,15 @@ struct ChatViewTest: View {
     }
 
     private func refreshProfileAutofill(for dispatcherText: String) {
+        // Clear any previous suggestion as soon as a new dispatcher message commits so
+        // an earlier caller answer cannot linger after the dispatcher switches to a bystander.
+        profileAutofillSuggestion = nil
+        profileAutofillTask?.cancel()
+        profileAutofillTask = nil
+
         guard !voiceManager.callEnded else { return }
         guard let profile = MedicalProfile.loadSaved(), profile.hasAnyAutofillData else { return }
 
-        profileAutofillTask?.cancel()
         profileAutofillTask = Task {
             guard let intent = await llm.classifyMedicalAutofill(dispatcherMessage: dispatcherText),
                   !Task.isCancelled,
