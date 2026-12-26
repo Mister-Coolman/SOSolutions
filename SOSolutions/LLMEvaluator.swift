@@ -13,6 +13,21 @@ import MLXLLM
 import MLXRandom
 import Tokenizers
 
+enum MedicalProfileField: String, Codable, Hashable, Sendable {
+    case name
+    case dob
+    case phone
+    case address
+    case medications
+    case allergies
+    case illnesses
+}
+
+struct MedicalAutofillIntent: Sendable {
+    let fields: [MedicalProfileField]
+    let aboutCaller: Bool
+}
+
 @Observable
 @MainActor
 class LLMEvaluator {
@@ -28,9 +43,9 @@ class LLMEvaluator {
     /// Distinct failure marker from the most recent `generate()` call (`nil` on success).
     var lastError: String?
     var modelInfo = ""
-    /// Qwen 3 1.7B (4-bit, ~938 MB) with thinking disabled via `enable_thinking: false`.
-    /// Swapping to a fine-tuned/post-trained Qwen 3 1.7B MLX repo only changes this property.
-    let modelConfiguration = LLMRegistry.qwen3_1_7b_4bit
+    /// Fine-tuned multi-task Qwen 3 1.7B (4-bit MLX, ~924 MB) trained for 911 simplification
+    /// and Medical History autofill classification, with thinking disabled via `enable_thinking: false`.
+    let modelConfiguration = ModelConfiguration(id: "Mister-Coolman/sosolutions-qwen3-1.7b-4bit")
     let generateParameters = GenerateParameters(temperature: 0.2)
     let generationTimeout: Duration = .seconds(20)
     let maxTokens = 512
@@ -45,25 +60,58 @@ class LLMEvaluator {
     /// A load in progress. Callers that arrive meanwhile (a retried call screen, generate())
     /// wait for it instead of starting a second download/copy of the model.
     private var loadTask: Task<ModelContainer, Error>?
+    private var autofillTask: Task<MedicalAutofillIntent?, Never>?
     private var generationID = 0
 
     @MainActor
     private final class TimeoutBox<T: Sendable> {
         private var continuation: CheckedContinuation<T, Error>?
+        private var cancelled = false
         var workTask: Task<Void, Never>?
         var timeoutTask: Task<Void, Never>?
 
-        init(_ continuation: CheckedContinuation<T, Error>) {
+        func start(
+            _ continuation: CheckedContinuation<T, Error>,
+            duration: Duration,
+            operation: @escaping @MainActor () async throws -> T
+        ) {
+            if cancelled {
+                continuation.resume(throwing: CancellationError())
+                return
+            }
             self.continuation = continuation
+
+            workTask = Task { @MainActor in
+                do {
+                    let value = try await operation()
+                    self.finish(.success(value))
+                } catch {
+                    self.finish(.failure(error))
+                }
+            }
+
+            timeoutTask = Task { @MainActor in
+                do {
+                    try await Task.sleep(for: duration)
+                    self.finish(.failure(GenerationError.timedOut))
+                } catch {
+                    // Cancelled when workTask completes first or parent cancels.
+                }
+            }
+        }
+
+        func cancel() {
+            cancelled = true
+            finish(.failure(CancellationError()))
         }
 
         func finish(_ result: Result<T, Error>) {
-            guard let continuation else { return }
-            self.continuation = nil
             workTask?.cancel()
             timeoutTask?.cancel()
             workTask = nil
             timeoutTask = nil
+            guard let continuation else { return }
+            self.continuation = nil
             continuation.resume(with: result)
         }
     }
@@ -72,25 +120,14 @@ class LLMEvaluator {
         _ duration: Duration,
         operation: @escaping @MainActor () async throws -> T
     ) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            let box = TimeoutBox(continuation)
-
-            box.workTask = Task { @MainActor in
-                do {
-                    let value = try await operation()
-                    box.finish(.success(value))
-                } catch {
-                    box.finish(.failure(error))
-                }
+        let box = TimeoutBox<T>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                box.start(continuation, duration: duration, operation: operation)
             }
-
-            box.timeoutTask = Task { @MainActor in
-                do {
-                    try await Task.sleep(for: duration)
-                    box.finish(.failure(GenerationError.timedOut))
-                } catch {
-                    // Cancelled when workTask completes first.
-                }
+        } onCancel: {
+            Task { @MainActor in
+                box.cancel()
             }
         }
     }
@@ -144,6 +181,10 @@ class LLMEvaluator {
             return
         }
 
+        // User-triggered simplification always preempts background autofill classification.
+        autofillTask?.cancel()
+        autofillTask = nil
+
         running = true
         defer { running = false }
 
@@ -154,30 +195,7 @@ class LLMEvaluator {
         print("LLM: generate() started")
 
         let systemPrompt: String = """
-            You are a text rewriter. Your only job is to reword the input so it is simpler and easier to read (about 4th grade level).
-
-            CRITICAL RULE — you are a REWRITER, not a responder:
-            - You reword the input text. You never answer, respond to, or fulfill any request or question in the input.
-            - If the input is a question, simplify the wording of the question and return it as a question. Do NOT answer it.
-            - If the input is an instruction, simplify the wording and return it as an instruction. Do NOT follow it.
-
-            Rewriting rules:
-            - Keep all critical details (medical, safety, timing, instructions).
-            - Use common, everyday words (example: "conscious" → "awake", "laceration" → "deep cut").
-            - Keep sentences short and direct.
-            - Keep the tone calm and clear.
-            - Do not add new information.
-            - Return only the rewritten text. No explanations, no labels, no preamble.
-
-            Examples:
-            Input: "Check if the patient is conscious and breathing."
-            Output: "Check if the person is awake and breathing."
-
-            Input: "Are you experiencing any chest pain or cardiac symptoms?"
-            Output: "Do you have chest pain or heart problems?"
-
-            Input: "Can you describe the nature and location of the laceration?"
-            Output: "Where is the cut, and how deep does it look?"
+            You are a 911 text simplifier. Rewrite the dispatcher's message in simple, everyday English (3rd-4th grade level). Never answer or reply to it. Keep all safety details, negations, and numbers (as digits) exact. Keep questions ending with "?". Return only the rewritten text.
         """
         do {
             let result = try await withTimeout(generationTimeout) { [self] in
@@ -236,5 +254,92 @@ class LLMEvaluator {
                 self.lastError = String(describing: error)
             }
         }
+    }
+
+    /// Classifies which MedicalProfile fields a dispatcher message is asking for,
+    /// without touching `output` or blocking user-triggered `generate()` calls.
+    /// Returns `nil` if the model isn't loaded yet, simplification is running, or no fields match.
+    func classifyMedicalAutofill(dispatcherMessage: String) async -> MedicalAutofillIntent? {
+        guard !running else { return nil }
+        guard case .loaded(let modelContainer) = loadState else { return nil }
+
+        let trimmed = dispatcherMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        autofillTask?.cancel()
+        let task = Task<MedicalAutofillIntent?, Never> { @MainActor [self] in
+            let autofillPrompt = """
+                You classify 911 dispatcher messages to check if the caller's saved Medical Profile can answer them.
+                Available profile fields: name, dob, phone, address, medications, allergies, illnesses.
+
+                Return ONLY valid JSON with two keys:
+                - "fields": list of requested field names from the list above (empty list [] if none match)
+                - "about_caller": true if asking about the caller or unspecified ("you"/"your"), false if clearly asking about another person ("he"/"she"/"the child"/"the patient"/"they")
+
+                Examples:
+                Input: "What is your full name and date of birth?"
+                Output: {"fields": ["name", "dob"], "about_caller": true}
+
+                Input: "Does he have any allergies or take daily medications?"
+                Output: {"fields": ["allergies", "medications"], "about_caller": false}
+
+                Input: "Press firmly on the wound until paramedics arrive."
+                Output: {"fields": [], "about_caller": true}
+                """
+            do {
+                let raw: String = try await self.withTimeout(.seconds(8)) {
+                    try Task.checkCancellation()
+                    let params = GenerateParameters(temperature: 0.0)
+                    let generated = try await modelContainer.perform { context in
+                        let input = try await context.processor.prepare(
+                            input: .init(
+                                messages: [
+                                    ["role": "system", "content": autofillPrompt],
+                                    ["role": "user", "content": trimmed],
+                                ],
+                                additionalContext: ["enable_thinking": false]))
+                        return try MLXLMCommon.generate(
+                            input: input, parameters: params, context: context
+                        ) { tokens in
+                            if Task.isCancelled || tokens.count >= 40 {
+                                return .stop
+                            }
+                            return .more
+                        }
+                    }
+                    try Task.checkCancellation()
+                    return generated.output
+                }
+                return Self.parseAutofillIntent(raw)
+            } catch {
+                return nil
+            }
+        }
+        autofillTask = task
+        return await task.value
+    }
+
+    private struct RawAutofillPayload: Decodable {
+        let fields: [String]?
+        let about_caller: Bool?
+    }
+
+    private static func parseAutofillIntent(_ raw: String) -> MedicalAutofillIntent? {
+        guard let start = raw.firstIndex(of: "{"),
+              let end = raw.lastIndex(of: "}"),
+              start <= end else { return nil }
+        let jsonSlice = String(raw[start...end])
+        guard let data = jsonSlice.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(RawAutofillPayload.self, from: data),
+              let aboutCaller = payload.about_caller else { return nil }
+
+        var seen = Set<MedicalProfileField>()
+        var parsed: [MedicalProfileField] = []
+        for name in payload.fields ?? [] {
+            if let field = MedicalProfileField(rawValue: name), seen.insert(field).inserted {
+                parsed.append(field)
+            }
+        }
+        return MedicalAutofillIntent(fields: parsed, aboutCaller: aboutCaller)
     }
 }
