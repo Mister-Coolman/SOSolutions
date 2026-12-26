@@ -140,6 +140,8 @@ def main() -> None:
         optimizer.zero_grad(set_to_none=True)
 
         for step_i, idx in enumerate(indexed, 1):
+            window_start = ((step_i - 1) // args.grad_accum) * args.grad_accum
+            window_size = min(args.grad_accum, len(indexed) - window_start)
             c_ids, c_plen, r_ids, r_plen = pairs[idx]
             ref_c, ref_r = ref_lps[idx]
             c_t = torch.tensor([c_ids], dtype=torch.long, device=model.device)
@@ -149,10 +151,10 @@ def main() -> None:
                 pol_c = sequence_logprob(model, c_t, c_plen)
                 pol_r = sequence_logprob(model, r_t, r_plen)
                 margin = (pol_c - ref_c) - (pol_r - ref_r)
-                loss = -F.logsigmoid(args.beta * margin).mean() / args.grad_accum
+                loss = -F.logsigmoid(args.beta * margin).mean() / window_size
 
             scaler.scale(loss).backward()
-            running_loss += loss.item() * args.grad_accum
+            running_loss += loss.item() * window_size
             running_margin += margin.item()
 
             if step_i % args.grad_accum == 0 or step_i == len(indexed):

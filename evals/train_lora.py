@@ -137,13 +137,16 @@ def main() -> None:
         micro_count = 0
         optimizer.zero_grad(set_to_none=True)
 
-        for i in range(0, len(examples), args.micro_batch_size):
+        total_micros = math.ceil(len(examples) / args.micro_batch_size)
+        for micro_idx, i in enumerate(range(0, len(examples), args.micro_batch_size)):
+            window_start = (micro_idx // args.grad_accum) * args.grad_accum
+            window_size = min(args.grad_accum, total_micros - window_start)
             batch = collate(examples[i : i + args.micro_batch_size], tokenizer.pad_token_id)
             batch = {k: v.to(model.device) for k, v in batch.items()}
             with torch.amp.autocast("cuda", dtype=torch.float16):
-                loss = model(**batch).loss / args.grad_accum
+                loss = model(**batch).loss / window_size
             scaler.scale(loss).backward()
-            running_loss += loss.item() * args.grad_accum
+            running_loss += loss.item() * window_size
             micro_count += 1
 
             is_last = (i + args.micro_batch_size) >= len(examples)
