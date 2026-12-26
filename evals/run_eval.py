@@ -109,6 +109,10 @@ def check_output(item: dict, output: str) -> list[str]:
         if re.search(rf"\b{re.escape(term)}\b", text, re.I):
             issues.append(f"kept_jargon:{term}")
 
+    for phrase in item.get("forbidden_phrases", []):
+        if re.search(phrase, text, re.I):
+            issues.append(f"semantic_shift:{phrase}")
+
     inp_words = len(inp.split())
     out_words = len(text.split())
     if out_words > max(inp_words * 1.6, inp_words + 12):
@@ -128,11 +132,17 @@ def run_eval(
     max_new_tokens: int,
     batch_size: int,
     limit: int | None,
+    system_prompt_file: Path | None = None,
+    lora_adapter: Path | None = None,
+    load_in_4bit: bool = False,
 ) -> dict:
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-    system_prompt = extract_system_prompt(LLM_EVALUATOR_SWIFT)
+    if system_prompt_file is not None:
+        system_prompt = system_prompt_file.read_text(encoding="utf-8").strip()
+    else:
+        system_prompt = extract_system_prompt(LLM_EVALUATOR_SWIFT)
     items = [json.loads(line) for line in prompts_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if limit is not None:
         items = items[:limit]
@@ -147,15 +157,31 @@ def run_eval(
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
 
-    model = AutoModelForCausalLM.from_pretrained(
-        model_id,
-        dtype=dtype,
-        device_map="auto" if device == "cuda" else None,
-    )
+    load_kwargs: dict = {
+        "device_map": "auto" if device == "cuda" else None,
+    }
+    if load_in_4bit and device == "cuda":
+        load_kwargs["quantization_config"] = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=torch.float16,
+            bnb_4bit_use_double_quant=True,
+        )
+    else:
+        load_kwargs["dtype"] = dtype
+
+    model = AutoModelForCausalLM.from_pretrained(model_id, **load_kwargs)
     if device != "cuda":
         model.to(device)
+    if lora_adapter is not None:
+        from peft import PeftModel
+        print(f"Loading LoRA adapter from {lora_adapter}...", flush=True)
+        model = PeftModel.from_pretrained(model, str(lora_adapter))
+        if not load_in_4bit:
+            model = model.merge_and_unload()
     model.eval()
-    print(f"Loaded in {time.time() - t0:.1f}s", flush=True)
+    system_prompt_tokens = len(tokenizer.encode(system_prompt, add_special_tokens=False))
+    print(f"Loaded in {time.time() - t0:.1f}s (system_prompt={system_prompt_tokens} tokens)", flush=True)
 
     results = []
     start_gen = time.time()
@@ -257,6 +283,11 @@ def run_eval(
     fk_outputs = [r["fk_output"] for r in results]
     summary = {
         "model": model_id,
+        "lora_adapter": str(lora_adapter) if lora_adapter else None,
+        "load_in_4bit": load_in_4bit,
+        "prompts": str(prompts_path),
+        "system_prompt_source": str(system_prompt_file) if system_prompt_file else str(LLM_EVALUATOR_SWIFT),
+        "system_prompt_tokens": system_prompt_tokens,
         "device": device,
         "temperature": temperature,
         "total_prompts": len(results),
@@ -285,6 +316,9 @@ def main() -> int:
     p.add_argument("--max-new-tokens", type=int, default=160)
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--limit", type=int, default=None)
+    p.add_argument("--system-prompt-file", type=Path, default=None)
+    p.add_argument("--lora-adapter", type=Path, default=None)
+    p.add_argument("--load-in-4bit", action="store_true")
     args = p.parse_args()
     run_eval(
         model_id=args.model,
@@ -294,6 +328,9 @@ def main() -> int:
         max_new_tokens=args.max_new_tokens,
         batch_size=args.batch_size,
         limit=args.limit,
+        system_prompt_file=args.system_prompt_file,
+        lora_adapter=args.lora_adapter,
+        load_in_4bit=args.load_in_4bit,
     )
     return 0
 

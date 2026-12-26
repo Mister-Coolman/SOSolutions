@@ -45,7 +45,7 @@ The backend lives in [SOSolutions-Server](https://github.com/Mister-Coolman/SOSo
 | --- | --- |
 | iOS interface | Swift and SwiftUI |
 | Voice calling | Twilio Voice iOS SDK |
-| Text simplification | MLX Swift with Qwen 3 1.7B (4-bit) |
+| Text simplification & profile autofill | MLX Swift with fine-tuned Qwen 3 1.7B 4-bit (`Mister-Coolman/sosolutions-qwen3-1.7b-4bit`) |
 | Photo descriptions | `deepseek-v4p1-flash` through Fireworks AI (set in `FireworksService.modelName`) |
 | Location | Core Location |
 | Contact selection | ContactsUI |

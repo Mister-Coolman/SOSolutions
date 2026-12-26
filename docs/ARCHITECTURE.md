@@ -174,13 +174,20 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
 - **One on-device model for the app.** `LLMEvaluator.shared` is preloaded on app launch in
   `rootView` (before the first call) and shared by every call screen;
   concurrent `load()` calls share one in-flight load. `modelConfiguration` uses
-  `LLMRegistry.qwen3_1_7b_4bit` (~938 MB 4-bit weights) with `additionalContext: ["enable_thinking": false]`
-  so Qwen 3 skips `<think>` blocks and outputs the rewrite directly; swapping to a
-  fine-tuned Qwen 3 1.7B MLX model only changes `modelConfiguration`. `generate()` runs at
+  `ModelConfiguration(id: "Mister-Coolman/sosolutions-qwen3-1.7b-4bit")` (~924 MB 4-bit MLX
+  multi-task LoRA SFT fine-tune of `Qwen/Qwen3-1.7B`) with
+  `additionalContext: ["enable_thinking": false]` so Qwen 3 skips `<think>` blocks and
+  outputs the rewrite directly with a compact 65-token system prompt; swapping to another
+  Qwen 3 1.7B MLX model only changes `modelConfiguration`. `generate()` runs at
   temperature `0.2` with a 20 s timeout (`generationTimeout`), resets `running` in a `defer`,
   and records failures in `lastError` (leaving `output` empty) so `ChatViewTest` keeps the
   dispatcher's original text visible and shows "Unable to simplify (tap to retry)" in the
-  bubble footnote instead of raw error text.
+  bubble footnote instead of raw error text. `LLMEvaluator.classifyMedicalAutofill` also
+  uses the loaded model (temperature `0.0`, 40-token cap, 8 s timeout, preempted whenever
+  user-triggered `generate()` runs) to classify which `MedicalProfile` fields a finalized
+  dispatcher message asks for (`about_caller: true` only); `MedicalProfile.autofillReply(for:)`
+  then formats the exact saved strings deterministically into a height-capped suggestion card
+  above the composer (never auto-sends, never fabricates "none" for empty fields).
 - **Status vs activity on the call screen.** The status line is always the connection state
   (`callStatus`, or "Reconnecting…"); what's happening (the app reading the user's reply
   aloud, a photo being analyzed, an error) goes in the banner. The server's `speaking` event

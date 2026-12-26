@@ -54,6 +54,73 @@ extension MedicalProfile {
                                                ofItemAtPath: url.path)
         return profile
     }
+
+    /// True if at least one field has user-entered data worth suggesting during a call.
+    var hasAnyAutofillData: Bool {
+        let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if !trim(name).isEmpty || dateOfBirthSet || !trim(phoneNumber).isEmpty { return true }
+        if addresses.contains(where: { !trim($0.street).isEmpty || !trim($0.city).isEmpty }) { return true }
+        if medications.contains(where: { !trim($0.name).isEmpty }) { return true }
+        if allergies.contains(where: { !trim($0).isEmpty }) { return true }
+        if illnesses.contains(where: { !trim($0).isEmpty }) { return true }
+        return false
+    }
+
+    /// Deterministically formats exact saved profile values for the requested fields.
+    /// Empty fields are omitted (never fabricates "none" or "no allergies").
+    func autofillReply(for fields: [MedicalProfileField]) -> String? {
+        let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var parts: [String] = []
+
+        for field in fields {
+            switch field {
+            case .name:
+                let v = trim(name)
+                if !v.isEmpty { parts.append("My name is \(v).") }
+            case .dob:
+                if dateOfBirthSet {
+                    let formatted = DateFormatter.localizedString(from: dateOfBirth, dateStyle: .medium, timeStyle: .none)
+                    parts.append("My date of birth is \(formatted).")
+                }
+            case .phone:
+                let v = trim(phoneNumber)
+                if !v.isEmpty { parts.append("My callback number is \(v).") }
+            case .address:
+                let formatted = addresses.compactMap { addr -> String? in
+                    let stateZip = [trim(addr.state), trim(addr.zip)].filter { !$0.isEmpty }.joined(separator: " ")
+                    let line = [trim(addr.street), trim(addr.city), stateZip]
+                        .filter { !$0.isEmpty }
+                        .joined(separator: ", ")
+                    return line.isEmpty ? nil : line
+                }
+                if let first = formatted.first {
+                    parts.append("My saved address is \(first).")
+                }
+            case .medications:
+                let meds = medications.compactMap { med -> String? in
+                    let n = trim(med.name)
+                    guard !n.isEmpty else { return nil }
+                    let details = [trim(med.dosage), trim(med.frequency)].filter { !$0.isEmpty }.joined(separator: " ")
+                    return details.isEmpty ? n : "\(n) (\(details))"
+                }
+                if !meds.isEmpty {
+                    parts.append("My medications: \(meds.joined(separator: ", ")).")
+                }
+            case .allergies:
+                let items = allergies.map(trim).filter { !$0.isEmpty }
+                if !items.isEmpty {
+                    parts.append("My allergies: \(items.joined(separator: ", ")).")
+                }
+            case .illnesses:
+                let items = illnesses.map(trim).filter { !$0.isEmpty }
+                if !items.isEmpty {
+                    parts.append("My medical conditions: \(items.joined(separator: ", ")).")
+                }
+            }
+        }
+
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
 }
 
 struct Address: Codable, Identifiable, Equatable {

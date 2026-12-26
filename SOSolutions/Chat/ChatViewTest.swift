@@ -80,9 +80,11 @@ struct ChatViewTest: View {
     // Bumped for each new dispatcher bubble (or new words in one): drives the haptic.
     @State private var dispatcherSpeechTick = 0
 
-    // Local simplifier
+    // Local simplifier & Medical History autofill
     @State private var llm = LLMEvaluator.shared
     @State private var simplifyingMessageID: UUID?
+    @State private var profileAutofillSuggestion: String?
+    @State private var profileAutofillTask: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -91,6 +93,10 @@ struct ChatViewTest: View {
             messageList
             if !descriptions.isEmpty {
                 suggestionsView
+                    .padding(.horizontal)
+                    .padding(.top, 10)
+            } else if let autofill = profileAutofillSuggestion, !voiceManager.callEnded {
+                profileAutofillBar(autofill)
                     .padding(.horizontal)
                     .padding(.top, 10)
             }
@@ -114,6 +120,8 @@ struct ChatViewTest: View {
         .onDisappear {
             silenceTimer?.invalidate()
             silenceTimer = nil
+            profileAutofillTask?.cancel()
+            profileAutofillTask = nil
         }
         .onChange(of: voiceManager.callFailed) { _, failed in
             if failed {
@@ -561,6 +569,70 @@ struct ChatViewTest: View {
         currentIndex = 0
         // The composer is disabled once the call is over: don't open a keyboard into it.
         if !voiceManager.callEnded { composerFocusRequest += 1 }
+    }
+
+    private func profileAutofillBar(_ suggestion: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("From my medical profile", systemImage: "heart.text.square")
+                    .font(.subheadline.weight(.semibold))
+
+                Spacer()
+
+                Button("Dismiss") {
+                    profileAutofillSuggestion = nil
+                }
+                .font(.subheadline)
+                .buttonStyle(.plain)
+            }
+
+            // Capped and scrollable so very large Dynamic Type cannot push the
+            // header or composer off screen.
+            ScrollView {
+                Text(suggestion)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(.primary)
+                    .padding(10)
+            }
+            .frame(maxHeight: 80)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(Color.blue.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            Button {
+                inputText = suggestion
+                profileAutofillSuggestion = nil
+                if !voiceManager.callEnded { composerFocusRequest += 1 }
+            } label: {
+                Text("Use this")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .accessibilityLabel("Use medical profile suggestion")
+        }
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func refreshProfileAutofill(for dispatcherText: String) {
+        guard !voiceManager.callEnded else { return }
+        guard let profile = MedicalProfile.loadSaved(), profile.hasAnyAutofillData else { return }
+
+        profileAutofillTask?.cancel()
+        profileAutofillTask = Task {
+            guard let intent = await llm.classifyMedicalAutofill(dispatcherMessage: dispatcherText),
+                  !Task.isCancelled,
+                  intent.aboutCaller,
+                  !intent.fields.isEmpty,
+                  let reply = profile.autofillReply(for: intent.fields) else {
+                return
+            }
+            if !voiceManager.callEnded {
+                profileAutofillSuggestion = reply
+            }
+        }
     }
 
     private var composer: some View {
@@ -1159,6 +1231,10 @@ struct ChatViewTest: View {
         lastStableTranscript = cleaned
         lastCommitTime = now
         currentTranscript = ""
+
+        if let latestDispatcher = messages.last(where: { !$0.isUser })?.text {
+            refreshProfileAutofill(for: latestDispatcher)
+        }
     }
 
     // The text after the first `count` characters, starting at a word boundary: if
@@ -1203,6 +1279,7 @@ struct ChatViewTest: View {
         guard !trimmed.isEmpty else { return }
 
         inputText = ""
+        profileAutofillSuggestion = nil
         let message = Message(text: trimmed, isUser: true)
         messages.append(message)
         deliver(messageID: message.id)
