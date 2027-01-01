@@ -28,6 +28,148 @@ struct MedicalAutofillIntent: Sendable {
     let aboutCaller: Bool
 }
 
+struct SimplificationSafetyResult: Sendable, Equatable {
+    let isSafe: Bool
+    let reasons: [String]
+}
+
+enum SimplificationSafetyCheck {
+    // Ported from evals/run_eval.py and extended for on-device runtime (no ground-truth labels).
+    private static let preambleRegex = makeRegex(
+        #"^\s*(?:output|simplified|rewritten|rewrite|here is|here's|sure[!,.\s]|certainly[!,.\s]|of course[!,.\s])"#
+    )
+    private static let answerStartRegex = makeRegex(
+        #"^\s*(?:yes\b|no\b|i am\b|i['’]m\b|i have\b|i['’]ve\b|my name is\b|my address is\b|the patient is\b|okay,?\s+i will\b|i will\b|understood\b)"#
+    )
+    // Digit tokens including decimals, comma-grouped numbers, ordinals (4th, 3rd),
+    // and single-letter unit identifiers (11C, 2B), while excluding multi-letter units (500mg -> 500).
+    private static let numberRegex = makeRegex(
+        #"(?<!\d)\d+(?:[.,]\d+)*(?:(?:st|nd|rd|th)(?![A-Za-z])|[A-Za-z](?![A-Za-z]))?"#
+    )
+    // Leading ASR fillers stripped before checking whether original already started with a first-person phrase.
+    private static let leadingFillerRegex = makeRegex(
+        #"^(?:(?:uh|um|okay|ok|alright|all right|yeah|well|wait|hold on|sorry|ma'am|sir)[,\s]+)+"#
+    )
+    // Leading emphatic "no" filler before a prohibition in ASR ("No no don't move him").
+    private static let leadingNoFillerRegex = makeRegex(
+        #"^(?:(?:uh|um|okay|ok|wait)\s+)*(?:no[\s,]+)+(?=(?:do\s+not|don['’]t|never)\b)"#
+    )
+    // Negations in the original that must be preserved in the simplified output.
+    private static let originalNegationRegex = makeRegex(
+        #"\b(?:not|never|no|cannot|without|avoid|\w+n['’]t)\b|\b(?:stay|keep)\s+away\b"#
+    )
+    // Negation equivalents accepted in the simplified output (e.g. "Do not" -> "Don't", "without" -> "do not").
+    // Deliberately excludes "stop" (since "do not stop" -> "stop" inverts meaning) and "unable".
+    private static let simplifiedNegationRegex = makeRegex(
+        #"\b(?:not|never|no|none|nothing|nobody|nowhere|neither|nor|cannot|without|avoid|\w+n['’]t)\b|\b(?:stay|keep)\s+away\b"#
+    )
+    // Direct interrogative patterns for unpunctuated ASR transcripts (no '?' and no terminal '.'/'!').
+    private static let unpunctuatedQuestionRegex = makeRegex(
+        #"\b(?:(?:what|where|when|who|whom|whose|which|why|how)(?:['’]s|\s+(?:is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\b)|how\s+(?:old|many|much|long|far|often)\s+(?:is|are|was|were|do|does|did|have|has)\b|(?:what|which)\s+(?:\w+\s+){1,3}(?:is|are|was|were|do|does|did)\s+(?:you|he|she|it|they|we|the|this|that)\b|(?:is|are|was|were|do|does|did|can|could|will|would|has|had)\s+(?:he|she|it|they|you|we|there|anyone|someone|anybody|somebody)\b|(?:is|are|was|were|has)\s+(?:the|this|that|your|his|her|their)\b|have\s+(?:you|they|we)\b)"#
+    )
+
+    private static func makeRegex(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    }
+
+    private static func matches(_ regex: NSRegularExpression, in text: String) -> [String] {
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, options: [], range: range).compactMap { match in
+            Range(match.range, in: text).map { String(text[$0]) }
+        }
+    }
+
+    private static func hasMatch(_ regex: NSRegularExpression, in text: String) -> Bool {
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.firstMatch(in: text, options: [], range: range) != nil
+    }
+
+    static func extractNumbers(from text: String) -> [String] {
+        matches(numberRegex, in: text).map {
+            $0.lowercased().replacingOccurrences(of: ",", with: "")
+        }
+    }
+
+    static func isQuestion(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains("?") {
+            return true
+        }
+        if trimmed.hasSuffix(".") || trimmed.hasSuffix("!") {
+            return false
+        }
+        return hasMatch(unpunctuatedQuestionRegex, in: trimmed)
+    }
+
+    static func originalNegationCount(in text: String) -> Int {
+        let range = NSRange(text.startIndex..., in: text)
+        let cleaned = leadingNoFillerRegex.stringByReplacingMatches(
+            in: text, options: [], range: range, withTemplate: ""
+        )
+        return matches(originalNegationRegex, in: cleaned).count
+    }
+
+    static func simplifiedNegationCount(in text: String) -> Int {
+        matches(simplifiedNegationRegex, in: text).count
+    }
+
+    static func validate(original: String, simplified: String) -> SimplificationSafetyResult {
+        let orig = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        let simp = simplified.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if simp.isEmpty {
+            return SimplificationSafetyResult(isSafe: false, reasons: ["empty"])
+        }
+
+        var reasons: [String] = []
+        let lowerSimp = simp.lowercased()
+
+        if lowerSimp.contains("<think>") || lowerSimp.contains("</think>") {
+            reasons.append("think_leak")
+        }
+
+        if hasMatch(preambleRegex, in: simp) {
+            reasons.append("preamble_leak")
+        }
+
+        let origIsQuestion = isQuestion(orig)
+        if origIsQuestion && !simp.contains("?") {
+            reasons.append("lost_question_intent")
+        }
+
+        let origWithoutFillers = leadingFillerRegex.stringByReplacingMatches(
+            in: orig,
+            options: [],
+            range: NSRange(orig.startIndex..., in: orig),
+            withTemplate: ""
+        )
+        if hasMatch(answerStartRegex, in: simp) && !hasMatch(answerStartRegex, in: origWithoutFillers) {
+            reasons.append(origIsQuestion ? "answered_question" : "replied_to_instruction")
+        }
+
+        let requiredNegations = originalNegationCount(in: orig)
+        if requiredNegations > 0 {
+            let keptNegations = simplifiedNegationCount(in: simp)
+            if keptNegations < requiredNegations {
+                reasons.append("dropped_negation")
+            }
+        }
+
+        let originalNumbers = extractNumbers(from: orig)
+        if !originalNumbers.isEmpty {
+            let simplifiedNumberSet = Set(extractNumbers(from: simp))
+            var seenMissing = Set<String>()
+            for num in originalNumbers where !simplifiedNumberSet.contains(num) {
+                if seenMissing.insert(num).inserted {
+                    reasons.append("dropped_number:\(num)")
+                }
+            }
+        }
+
+        return SimplificationSafetyResult(isSafe: reasons.isEmpty, reasons: reasons)
+    }
+}
+
 @Observable
 @MainActor
 class LLMEvaluator {
@@ -49,7 +191,6 @@ class LLMEvaluator {
     let generateParameters = GenerateParameters(temperature: 0.2)
     let generationTimeout: Duration = .seconds(20)
     let maxTokens = 512
-    let displayEveryNTokens = 4
 
     enum LoadState {
         case idle
@@ -61,7 +202,6 @@ class LLMEvaluator {
     /// wait for it instead of starting a second download/copy of the model.
     private var loadTask: Task<ModelContainer, Error>?
     private var autofillTask: Task<MedicalAutofillIntent?, Never>?
-    private var generationID = 0
 
     @MainActor
     private final class TimeoutBox<T: Sendable> {
@@ -188,8 +328,6 @@ class LLMEvaluator {
         running = true
         defer { running = false }
 
-        generationID += 1
-        let runID = generationID
         self.output = ""
         self.lastError = nil
         print("LLM: generate() started")
@@ -204,7 +342,6 @@ class LLMEvaluator {
                 MLXRandom.seed(UInt64(Date.timeIntervalSinceReferenceDate * 1000))
                 let parameters = self.generateParameters
                 let maxTokens = self.maxTokens
-                let displayEveryNTokens = self.displayEveryNTokens
 
                 let generated = try await modelContainer.perform { context in
                     let input = try await context.processor.prepare(
@@ -217,33 +354,27 @@ class LLMEvaluator {
                     return try MLXLMCommon.generate(
                         input: input, parameters: parameters, context: context
                     ) { tokens in
-                        if Task.isCancelled {
+                        if Task.isCancelled || tokens.count >= maxTokens {
                             return .stop
                         }
-                        // Show the text in the view as it generates
-                        if tokens.count % displayEveryNTokens == 0 {
-                            let text = context.tokenizer.decode(tokens: tokens)
-                            Task { @MainActor in
-                                if self.generationID == runID && self.running {
-                                    self.output = text
-                                }
-                            }
-                        }
-                        if tokens.count >= maxTokens {
-                            return .stop
-                        } else {
-                            return .more
-                        }
+                        return .more
                     }
                 }
                 try Task.checkCancellation()
                 return generated
             }
 
-            if result.output != self.output {
-                self.output = result.output
+            let finalOutput = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            let safety = SimplificationSafetyCheck.validate(original: prompt, simplified: finalOutput)
+            if !safety.isSafe {
+                let reasons = safety.reasons.joined(separator: ", ")
+                print("LLM: safety check blocked output — \(reasons)")
+                self.output = ""
+                self.lastError = "Safety check failed: \(reasons)"
+            } else {
+                self.output = finalOutput
+                print("LLM: generation complete — output length: \(self.output.count) chars")
             }
-            print("LLM: generation complete — output length: \(self.output.count) chars")
 
         } catch {
             print("LLM: error — \(error)")

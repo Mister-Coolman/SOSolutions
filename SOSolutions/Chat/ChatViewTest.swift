@@ -1332,7 +1332,7 @@ struct ChatViewTest: View {
         isLoading = false
     }
 
-    private static let simplifyFailedText = "Unable to simplify (tap to retry)"
+    private static let simplifyFailedText = "Unable to simplify — tap to retry"
     private static let simplifyingText = "Simplifying…"
 
     private func handleMessageTap(_ message: Binding<Message>) {
@@ -1365,9 +1365,9 @@ struct ChatViewTest: View {
 
         print("LLM: tap registered — requesting simplification")
         Task { @MainActor in
+            defer { simplifyingMessageID = nil }
             await llm.generate(prompt: originalText, type: 0)
             let output = llm.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            simplifyingMessageID = nil
 
             // Look the message up again: the list may have changed while waiting.
             guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
@@ -1377,8 +1377,11 @@ struct ChatViewTest: View {
                 messages[i].showSimple = false
                 return
             }
-            if llm.lastError != nil || output.isEmpty {
-                print("LLM: simplification failed (\(llm.lastError ?? "empty output"))")
+            let safety = SimplificationSafetyCheck.validate(original: originalText, simplified: output)
+            if llm.lastError != nil || output.isEmpty || !safety.isSafe {
+                let reason = llm.lastError
+                    ?? (output.isEmpty ? "empty output" : "safety check failed: \(safety.reasons.joined(separator: ", "))")
+                print("LLM: simplification blocked/failed (\(reason))")
                 messages[i].simpleText = Self.simplifyFailedText
                 messages[i].showSimple = false
             } else {

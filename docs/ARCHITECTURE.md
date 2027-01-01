@@ -180,8 +180,10 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   outputs the rewrite directly with a compact 65-token system prompt; swapping to another
   Qwen 3 1.7B MLX model only changes `modelConfiguration`. `generate()` runs at
   temperature `0.2` with a 20 s timeout (`generationTimeout`), resets `running` in a `defer`,
+  validates outputs with `SimplificationSafetyCheck` (preserving numbers, negations, question
+  intent, and blocking empty/`<think>`/preamble/reply leaks) before populating `output`,
   and records failures in `lastError` (leaving `output` empty) so `ChatViewTest` keeps the
-  dispatcher's original text visible and shows "Unable to simplify (tap to retry)" in the
+  dispatcher's original text visible and shows "Unable to simplify — tap to retry" in the
   bubble footnote instead of raw error text. `LLMEvaluator.classifyMedicalAutofill` also
   uses the loaded model (temperature `0.0`, 40-token cap, 8 s timeout, preempted whenever
   user-triggered `generate()` runs) to classify which `MedicalProfile` fields a finalized
