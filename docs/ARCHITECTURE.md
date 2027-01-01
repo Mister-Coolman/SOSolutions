@@ -39,6 +39,7 @@ mainView (confirm) ─► rootView.inChat = true ─► ChatViewTest.onAppear �
             └─ callDidConnect → POST /start-session (dial dispatcher)
 WS messages ─► handleWebSocketMessage:
   transcription(transcript, isFinal) ─► onTranscriptionUpdate ─► preview; commitTranscript on final, 2.5 s silence, or call end
+  captions-status(paused | active) ─► updateStatus("Captions paused", .orange) until active restores "Connected to dispatcher"
   speaking      ─► nowPlaying (banner), onSpeakingStateChange (late location); error + reason announcement-failed ─► onReplyFailed ─► bubble "Not delivered"
                    start (text) ─► onPlaybackStarted; next start / stop with no error ─► onPlaybackFinished ("Location sent")
   call-status / conference / server(registered) ─► status text, dispatcherConnected, hangUp on final states

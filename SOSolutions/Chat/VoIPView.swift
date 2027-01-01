@@ -65,6 +65,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
     private var pendingPhoneNumber: String?
     private var calleeCallSid: String?
     private var isEnding = false
+    private var captionsPaused = false
     private var hangUpTimeout: DispatchWorkItem?
     private var identity: String?
 
@@ -196,6 +197,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         isReconnecting = false
         reconnectAttempt = 0
         isEnding = false
+        captionsPaused = false
         callEnded = false
         callFailed = false
         dispatcherConnected = false
@@ -256,6 +258,7 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
         playingText = nil // never heard to the end: not confirmed
         nowPlaying = nil
         isReconnecting = false
+        captionsPaused = false
         disconnectWebSocket()
         updateStatus(status, color: .gray)
         callEnded = true
@@ -579,9 +582,19 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                 // Only the dispatcher's line is transcribed, and only after they
                 // pick up, so hearing them means they've answered — even if every
                 // answer/join event was missed.
-                if !transcript.isEmpty, !self.dispatcherConnected, !self.callEnded {
-                    self.dispatcherConnected = true
-                    self.updateStatus("Connected to dispatcher", color: .green)
+                if !transcript.isEmpty, !self.callEnded {
+                    if !self.dispatcherConnected {
+                        self.dispatcherConnected = true
+                        self.captionsPaused = false
+                        if !self.isEnding {
+                            self.updateStatus("Connected to dispatcher", color: .green)
+                        }
+                    } else if self.captionsPaused {
+                        self.captionsPaused = false
+                        if !self.isEnding {
+                            self.updateStatus("Connected to dispatcher", color: .green)
+                        }
+                    }
                 }
                 self.onTranscriptionUpdate?(transcript, isFinal)
             }
@@ -639,7 +652,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                     }
                 case "in-progress":
                     self.dispatcherConnected = true
-                    self.updateStatus("Connected to dispatcher", color: .green)
+                    if !self.captionsPaused && !self.isEnding {
+                        self.updateStatus("Connected to dispatcher", color: .green)
+                    }
                 case "completed":
                     // Twilio reports an unanswered call as busy/no-answer, so "completed"
                     // means it was answered even if we missed every answer signal.
@@ -670,7 +685,9 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                    participantLabel?.hasPrefix("callee-") == true,
                    !self.dispatcherConnected {
                     self.dispatcherConnected = true
-                    self.updateStatus("Connected to dispatcher", color: .green)
+                    if !self.captionsPaused && !self.isEnding {
+                        self.updateStatus("Connected to dispatcher", color: .green)
+                    }
                 }
             }
 
@@ -686,16 +703,50 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                     if self.calleeCallSid == nil, let calleeSid {
                         self.calleeCallSid = calleeSid
                     }
+                    // Clear paused state on reconnect; the server sends `captions-status: paused`
+                    // right after `registered` if captions are still paused.
+                    let wasCaptionsPaused = self.captionsPaused
+                    self.captionsPaused = false
                     // On a reconnect, pick up an answer we missed while the socket was down.
                     if calleeJoined && !self.dispatcherConnected {
                         self.dispatcherConnected = true
-                        self.updateStatus("Connected to dispatcher", color: .green)
-                    } else if !self.isConnected {
+                        if !self.isEnding {
+                            self.updateStatus("Connected to dispatcher", color: .green)
+                        }
+                    } else if wasCaptionsPaused, !self.isEnding {
+                        if self.dispatcherConnected {
+                            self.updateStatus("Connected to dispatcher", color: .green)
+                        } else if self.isConnected {
+                            self.updateStatus("Calling…", color: .orange)
+                        } else {
+                            self.updateStatus("Connecting…", color: .orange)
+                        }
+                    } else if !self.isConnected, !self.isEnding {
                         // Don't overwrite a live call's status when the socket merely reconnects.
                         self.updateStatus("Connecting…", color: .orange)
                     }
                 case "app-ws-connected", "stream-started":
                     break
+                default:
+                    break
+                }
+            }
+
+        case "captions-status":
+            guard let status = json["status"] as? String else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.currentSessionId == sessionId, !self.callEnded, !self.isEnding else { return }
+                switch status {
+                case "paused":
+                    self.captionsPaused = true
+                    self.updateStatus("Captions paused", color: .orange)
+                case "active":
+                    self.captionsPaused = false
+                    if self.dispatcherConnected {
+                        self.updateStatus("Connected to dispatcher", color: .green)
+                    } else if self.isConnected {
+                        self.updateStatus("Calling…", color: .orange)
+                    }
                 default:
                     break
                 }
