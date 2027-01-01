@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -56,15 +57,20 @@ struct ChatViewTest: View {
     @State private var composerFocusRequest = 0
     // Bumped when the UIKit text view starts editing (`.focused` doesn't see that).
     @State private var composerEditingTick = 0
+    @State private var isKeyboardVisible = false
+    // Bumped when the keyboard finishes showing or changes height while open.
+    @State private var keyboardShownTick = 0
 
     // Camera / image analysis
     @State private var image: UIImage?
-    @State private var descriptions: [String] = []
-    @State private var currentIndex = 0
+    @State private var descriptions: [PhotoDescription] = []
+    @State private var addedDescriptionIDs: Set<UUID> = []
     @State private var errorMessage: String?
     @State private var isLoading = false
     @State private var showCamera = false
+    @State private var showPhotoLibrary = false
     @State private var cameraImage: UIImage?
+    @State private var selectedPhotoItem: PhotosPickerItem?
 
     // Transcription accumulation
     @State private var currentTranscript: String = ""
@@ -87,27 +93,49 @@ struct ChatViewTest: View {
     @State private var profileAutofillTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            messageList
-            if !descriptions.isEmpty {
-                suggestionsView
+        GeometryReader { geo in
+            let availableHeight = geo.size.height
+            VStack(spacing: 0) {
+                header
+                Divider()
+                messageList(availableHeight: availableHeight)
+                if !descriptions.isEmpty {
+                    suggestionsView(maxHeight: suggestionsMaxHeight(for: availableHeight))
+                        .padding(.horizontal)
+                        .padding(.top, isKeyboardVisible ? 6 : 10)
+                } else if let autofill = profileAutofillSuggestion, !voiceManager.callEnded {
+                    profileAutofillBar(autofill, maxHeight: autofillMaxHeight(for: availableHeight))
+                        .padding(.horizontal)
+                        .padding(.top, isKeyboardVisible ? 6 : 10)
+                }
+                composer
                     .padding(.horizontal)
-                    .padding(.top, 10)
-            } else if let autofill = profileAutofillSuggestion, !voiceManager.callEnded {
-                profileAutofillBar(autofill)
-                    .padding(.horizontal)
-                    .padding(.top, 10)
+                    .padding(.top, isKeyboardVisible ? 6 : 10)
+                    .padding(.bottom, isKeyboardVisible ? 6 : 10)
+                    .background(Color(.systemBackground))
             }
-            composer
-                .padding(.horizontal)
-                .padding(.top, 10)
-                .padding(.bottom, 10)
-                .background(Color(.systemBackground))
+            .frame(width: geo.size.width, height: geo.size.height)
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.25)) {
+                isKeyboardVisible = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.25)) {
+                isKeyboardVisible = false
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+            keyboardShownTick += 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { _ in
+            if isKeyboardVisible {
+                keyboardShownTick += 1
+            }
+        }
         .onAppear {
             guard !hasStartedCall else { return }
             hasStartedCall = true
@@ -149,13 +177,40 @@ struct ChatViewTest: View {
         }
         .onChange(of: cameraImage) { _, newImage in
             guard let newImage else { return }
+            cameraImage = nil
             image = newImage
             Task { await analyze(newImage) }
+        }
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            selectedPhotoItem = nil
+            // Set loading immediately so the banner shows and cameraButton disables
+            // while the library photo is being transferred and decoded.
+            isLoading = true
+            errorMessage = nil
+            descriptions = []
+            addedDescriptionIDs = []
+            Task {
+                do {
+                    if let data = try await newItem.loadTransferable(type: Data.self),
+                       let uiImage = UIImage(data: data) {
+                        image = uiImage
+                        await analyze(uiImage)
+                    } else {
+                        isLoading = false
+                        errorMessage = "Couldn't load the selected photo."
+                    }
+                } catch {
+                    isLoading = false
+                    errorMessage = "Couldn't load the selected photo."
+                }
+            }
         }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker(image: $cameraImage)
                 .ignoresSafeArea()
         }
+        .photosPicker(isPresented: $showPhotoLibrary, selection: $selectedPhotoItem, matching: .images)
         // Vibration is how many deaf users notice things: dispatcher answered, new
         // dispatcher speech, a reply that wasn't delivered, call over.
         .sensoryFeedback(.success, trigger: voiceManager.dispatcherConnected) { old, new in !old && new }
@@ -198,10 +253,12 @@ struct ChatViewTest: View {
     }
 
     private var header: some View {
-        VStack(spacing: 12) {
+        let maxTypeSize: DynamicTypeSize = isKeyboardVisible ? .xxxLarge : .accessibility2
+        return VStack(spacing: isKeyboardVisible ? 6 : 12) {
             // At accessibility text sizes the row is too narrow for the number and status:
-            // buttons on one row, call info full width below.
-            if typeSize.isAccessibilitySize {
+            // buttons on one row, call info full width below. Keep a single row while the
+            // keyboard is open so the message list keeps room for the newest message.
+            if typeSize.isAccessibilitySize && !isKeyboardVisible {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         hangUpButton
@@ -236,15 +293,16 @@ struct ChatViewTest: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(12)
+                .padding(isKeyboardVisible ? 8 : 12)
                 .background(Color(.secondarySystemGroupedBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
-        .padding()
+        .padding(.horizontal)
+        .padding(.vertical, isKeyboardVisible ? 8 : 16)
         .background(Color(.systemBackground))
         // Past this size the header would leave almost no room for the conversation.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .dynamicTypeSize(...maxTypeSize)
     }
 
     private var hangUpButton: some View {
@@ -315,8 +373,19 @@ struct ChatViewTest: View {
     }
 
     private var cameraButton: some View {
-        Button {
-            showCamera = true
+        Menu {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button {
+                    showCamera = true
+                } label: {
+                    Label("Take Photo", systemImage: "camera")
+                }
+            }
+            Button {
+                showPhotoLibrary = true
+            } label: {
+                Label("Choose from Library", systemImage: "photo.on.rectangle")
+            }
         } label: {
             Image(systemName: "camera.fill")
                 .font(.title3.weight(.semibold))
@@ -328,10 +397,10 @@ struct ChatViewTest: View {
         }
         .disabled(isLoading || voiceManager.callEnded)
         .accessibilityLabel("Describe a photo")
-        .accessibilityHint("Takes a photo and suggests a description to send")
+        .accessibilityHint("Take a photo or choose one from your library to suggest descriptions to send")
     }
 
-    private var messageList: some View {
+    private func messageList(availableHeight: CGFloat) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 12) {
@@ -374,22 +443,63 @@ struct ChatViewTest: View {
                         .frame(height: 1)
                         .id("bottomID")
                 }
-                .padding()
+                .padding(.horizontal)
+                .padding(.vertical, isKeyboardVisible ? 8 : 16)
             }
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .frame(maxHeight: .infinity)
+            .layoutPriority(1)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.count) { _, _ in
+                scrollToBottom(proxy)
+            }
+            .onChange(of: messages.last?.text) { _, _ in
                 scrollToBottom(proxy)
             }
             .onChange(of: currentTranscript) { _, _ in
                 scrollToBottom(proxy)
             }
-            .onChange(of: descriptions.count) { _, _ in
+            .onChange(of: descriptions) { _, newDescriptions in
                 scrollToBottom(proxy)
+                if !newDescriptions.isEmpty {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        scrollToBottom(proxy)
+                    }
+                }
+            }
+            .onChange(of: profileAutofillSuggestion) { _, newSuggestion in
+                scrollToBottom(proxy)
+                if newSuggestion != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        scrollToBottom(proxy)
+                    }
+                }
             }
             .onChange(of: voiceManager.callFailed) { _, _ in
                 scrollToBottom(proxy)
             }
-            // The keyboard would hide the dispatcher's latest question: scroll once it's up.
+            .onChange(of: isKeyboardVisible) { _, visible in
+                if visible {
+                    scrollToBottom(proxy)
+                }
+            }
+            .onChange(of: keyboardShownTick) { _, _ in
+                scrollToBottom(proxy)
+            }
+            .onChange(of: typeSize) { _, _ in
+                scrollToBottom(proxy)
+            }
+            .onChange(of: bannerText) { _, newBanner in
+                if !newBanner.isEmpty {
+                    scrollToBottom(proxy)
+                }
+            }
+            .onChange(of: Int(availableHeight)) { oldHeight, newHeight in
+                if newHeight < oldHeight {
+                    scrollToBottom(proxy)
+                }
+            }
+            // Fallback when keyboard notifications don't fire (e.g. hardware keyboard).
             .onChange(of: composerEditingTick) { _, _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     scrollToBottom(proxy)
@@ -498,92 +608,170 @@ struct ChatViewTest: View {
         }
     }
 
-    private var suggestionsView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Suggestions", systemImage: "sparkles")
-                    .font(.headline)
-
-                Spacer()
-
-                if descriptions.count > 1 {
-                    Button {
-                        currentIndex = (currentIndex + 1) % descriptions.count
-                    } label: {
-                        Label("\(currentIndex + 1) of \(descriptions.count)", systemImage: "arrow.right")
-                            .labelStyle(.titleAndIcon)
-                            .font(.subheadline)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Next suggestion")
-                    .accessibilityValue("\(currentIndex + 1) of \(descriptions.count)")
-                }
-
-                Button("Dismiss") {
-                    descriptions.removeAll()
-                    currentIndex = 0
-                }
-                .font(.subheadline)
-                .buttonStyle(.plain)
-            }
-
-            // Capped and scrollable: at large text a long suggestion used to push the
-            // header (hang-up, status) and the message box off the screen.
-            ScrollView {
-                // Guarded: a new photo can return fewer suggestions than the old index.
-                Text(descriptions.indices.contains(currentIndex) ? descriptions[currentIndex] : (descriptions.first ?? ""))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .multilineTextAlignment(.leading)
-                    .foregroundStyle(.primary)
-                    .padding(12)
-            }
-            .frame(maxHeight: 140)
-            .fixedSize(horizontal: false, vertical: true)
-            .background(Color.orange.opacity(0.14))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            // A button rather than tapping the text: a tap that stops a scroll would
-            // otherwise insert the suggestion.
-            Button {
-                useSuggestion()
-            } label: {
-                Text("Use this")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
-            }
-            .accessibilityLabel("Use this suggestion")
+    // Cap the entire suggestions area so it cannot cover the message list or composer.
+    private func suggestionsMaxHeight(for availableHeight: CGFloat) -> CGFloat {
+        if isKeyboardVisible {
+            return min(120, max(88, availableHeight * 0.24))
         }
-        .padding(14)
-        .background(Color(.systemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
+        return min(260, max(140, availableHeight * 0.35))
     }
 
-    private func useSuggestion() {
-        let index = descriptions.indices.contains(currentIndex) ? currentIndex : 0
-        guard descriptions.indices.contains(index) else { return }
-        inputText = descriptions[index]
-        descriptions.removeAll()
-        currentIndex = 0
+    private func autofillMaxHeight(for availableHeight: CGFloat) -> CGFloat {
+        if isKeyboardVisible {
+            return min(110, max(84, availableHeight * 0.22))
+        }
+        return min(200, max(120, availableHeight * 0.28))
+    }
+
+    private func suggestionsView(maxHeight: CGFloat) -> some View {
+        let maxTypeSize: DynamicTypeSize = isKeyboardVisible ? .accessibility1 : .accessibility2
+        let listMaxHeight = max(40, maxHeight - (isKeyboardVisible ? 52 : 76))
+
+        return VStack(alignment: .leading, spacing: isKeyboardVisible ? 4 : 8) {
+            HStack(spacing: 8) {
+                Label("Tap to add", systemImage: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+
+                Spacer(minLength: 4)
+
+                Button("Done") {
+                    descriptions.removeAll()
+                    addedDescriptionIDs.removeAll()
+                }
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .buttonStyle(.plain)
+                .frame(minHeight: isKeyboardVisible ? 32 : 44)
+                .contentShape(Rectangle())
+                .accessibilityLabel("Dismiss photo descriptions")
+            }
+
+            // All three suggestions shown together in a height-capped scroll view so
+            // they stay usable at largest Dynamic Type sizes even with the keyboard open.
+            ScrollView {
+                VStack(alignment: .leading, spacing: isKeyboardVisible ? 6 : 8) {
+                    ForEach(descriptions) { item in
+                        let isAdded = addedDescriptionIDs.contains(item.id)
+                        Button {
+                            appendSuggestion(item)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text(item.focus)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(isAdded ? Color.accentColor : .secondary)
+                                    Spacer()
+                                    Image(systemName: isAdded ? "checkmark.circle.fill" : "plus.circle")
+                                        .font(.subheadline)
+                                        .foregroundStyle(isAdded ? Color.accentColor : .secondary)
+                                        .accessibilityHidden(true)
+                                }
+
+                                Text(item.text)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(isKeyboardVisible ? 8 : 10)
+                            .background(isAdded ? Color.accentColor.opacity(0.14) : Color.orange.opacity(0.14))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(item.focus). \(item.text)")
+                        .accessibilityValue(isAdded ? "Added" : "")
+                        .accessibilityHint("Appends this description to your message")
+                    }
+                }
+            }
+            .scrollIndicators(.visible)
+            .frame(maxHeight: listMaxHeight)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(isKeyboardVisible ? 8 : 12)
+        .frame(maxHeight: maxHeight)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
+        // Outside the message list's scroll view: capped like header and locationBar so
+        // largest Dynamic Type sizes with the keyboard open cannot push Hang up or Send off screen.
+        .dynamicTypeSize(...maxTypeSize)
+    }
+
+    private static let photoDisclaimerPrefix = "AI photo description:"
+
+    private func appendSuggestion(_ item: PhotoDescription) {
+        let existing = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let textToAppend: String
+        // Keep the server-supplied disclaimer once at the first photo description;
+        // omit the repeated prefix on additional suggestions so the dispatcher doesn't hear it twice.
+        if existing.localizedCaseInsensitiveContains(Self.photoDisclaimerPrefix),
+           let range = item.text.range(of: Self.photoDisclaimerPrefix, options: [.anchored, .caseInsensitive]) {
+            textToAppend = item.text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            textToAppend = item.text
+        }
+        guard !textToAppend.isEmpty else { return }
+        inputText = existing.isEmpty ? textToAppend : "\(existing) \(textToAppend)"
+        addedDescriptionIDs.insert(item.id)
+        announce("Added to message.")
         // The composer is disabled once the call is over: don't open a keyboard into it.
         if !voiceManager.callEnded { composerFocusRequest += 1 }
     }
 
-    private func profileAutofillBar(_ suggestion: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("From my medical profile", systemImage: "heart.text.square")
-                    .font(.subheadline.weight(.semibold))
+    private func profileAutofillBar(_ suggestion: String, maxHeight: CGFloat) -> some View {
+        let maxTypeSize: DynamicTypeSize = isKeyboardVisible ? .accessibility1 : .accessibility2
+        let textMaxHeight = isKeyboardVisible
+            ? max(32, maxHeight - 60)
+            : min(80, max(40, maxHeight - 120))
 
-                Spacer()
+        return VStack(alignment: .leading, spacing: isKeyboardVisible ? 4 : 8) {
+            if isKeyboardVisible {
+                HStack(spacing: 8) {
+                    Button {
+                        applyProfileAutofill(suggestion)
+                    } label: {
+                        Text("Use this")
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .frame(minHeight: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Use medical profile suggestion")
 
-                Button("Dismiss") {
-                    profileAutofillSuggestion = nil
+                    Spacer(minLength: 4)
+
+                    Button {
+                        profileAutofillSuggestion = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 36, minHeight: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss medical profile suggestion")
                 }
-                .font(.subheadline)
-                .buttonStyle(.plain)
+            } else {
+                HStack {
+                    Label("From my medical profile", systemImage: "heart.text.square")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+
+                    Spacer()
+
+                    Button("Dismiss") {
+                        profileAutofillSuggestion = nil
+                    }
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .buttonStyle(.plain)
+                }
             }
 
             // Capped and scrollable so very large Dynamic Type cannot push the
@@ -593,28 +781,36 @@ struct ChatViewTest: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .multilineTextAlignment(.leading)
                     .foregroundStyle(.primary)
-                    .padding(10)
+                    .padding(isKeyboardVisible ? 8 : 10)
             }
-            .frame(maxHeight: 80)
+            .frame(maxHeight: textMaxHeight)
             .fixedSize(horizontal: false, vertical: true)
             .background(Color.blue.opacity(0.10))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            Button {
-                let existing = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                inputText = existing.isEmpty ? suggestion : "\(existing) \(suggestion)"
-                profileAutofillSuggestion = nil
-                if !voiceManager.callEnded { composerFocusRequest += 1 }
-            } label: {
-                Text("Use this")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
+            if !isKeyboardVisible {
+                Button {
+                    applyProfileAutofill(suggestion)
+                } label: {
+                    Text("Use this")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                .accessibilityLabel("Use medical profile suggestion")
             }
-            .accessibilityLabel("Use medical profile suggestion")
         }
-        .padding(12)
+        .padding(isKeyboardVisible ? 8 : 12)
+        .frame(maxHeight: maxHeight)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .dynamicTypeSize(...maxTypeSize)
+    }
+
+    private func applyProfileAutofill(_ suggestion: String) {
+        let existing = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        inputText = existing.isEmpty ? suggestion : "\(existing) \(suggestion)"
+        profileAutofillSuggestion = nil
+        if !voiceManager.callEnded { composerFocusRequest += 1 }
     }
 
     private func refreshProfileAutofill(for dispatcherText: String) {
@@ -656,6 +852,7 @@ struct ChatViewTest: View {
                     .font(.footnote)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             }
             composerRow
         }
@@ -1017,21 +1214,37 @@ struct ChatViewTest: View {
 
     // What the dispatcher knows about where the user is, and the buttons to tell them more.
     private var locationBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label {
-                Text(locationText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: locationIcon)
-            }
-            .font(.footnote)
-            .foregroundStyle(.primary)
-            .accessibilityElement(children: .combine)
+        Group {
+            if isKeyboardVisible {
+                // Shrink to one line while typing so the newest dispatcher message stays visible.
+                HStack(spacing: 6) {
+                    Image(systemName: locationIcon)
+                    Text(locationText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label {
+                        Text(locationText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: locationIcon)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.primary)
+                    .accessibilityElement(children: .combine)
 
-            // Buttons wrap below each other when they don't fit side by side.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { locationButtons }
-                VStack(alignment: .leading, spacing: 8) { locationButtons }
+                    // Buttons wrap below each other when they don't fit side by side.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { locationButtons }
+                        VStack(alignment: .leading, spacing: 8) { locationButtons }
+                    }
+                }
             }
         }
         // Outside the message list's scroll view: capped so it can't crowd out the conversation.
@@ -1291,6 +1504,8 @@ struct ChatViewTest: View {
 
         inputText = ""
         profileAutofillSuggestion = nil
+        descriptions.removeAll()
+        addedDescriptionIDs.removeAll()
         let message = Message(text: trimmed, isUser: true)
         messages.append(message)
         deliver(messageID: message.id)
@@ -1321,7 +1536,7 @@ struct ChatViewTest: View {
         isLoading = true
         errorMessage = nil
         descriptions = []
-        currentIndex = 0
+        addedDescriptionIDs = []
 
         do {
             descriptions = try await FireworksService.analyzeImage(uiImage)
