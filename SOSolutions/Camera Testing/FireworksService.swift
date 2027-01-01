@@ -20,14 +20,40 @@ struct PhotoDescription: Identifiable, Equatable, Decodable {
 }
 
 struct FireworksService {
+    private static let maxImageDimension: CGFloat = 1600
+
     private struct PhotoDescriptionsResponse: Decodable {
         let descriptions: [PhotoDescription]
+    }
+
+    private static func preparedJPEGData(from image: UIImage) -> Data? {
+        let pixelSize = CGSize(
+            width: image.size.width * image.scale,
+            height: image.size.height * image.scale
+        )
+        let longestSide = max(pixelSize.width, pixelSize.height)
+        let targetImage: UIImage
+        if longestSide > maxImageDimension, longestSide > 0 {
+            let scale = maxImageDimension / longestSide
+            let targetSize = CGSize(
+                width: (pixelSize.width * scale).rounded(),
+                height: (pixelSize.height * scale).rounded()
+            )
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            targetImage = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: targetSize))
+            }
+        } else {
+            targetImage = image
+        }
+        return targetImage.jpegData(compressionQuality: 0.8)
     }
 
     static func analyzeImage(_ image: UIImage) async throws -> [PhotoDescription] {
         await AppAttestManager.shared.authorize()
 
-        guard let imageData = image.jpegData(compressionQuality: 0.8) else {
+        guard let imageData = preparedJPEGData(from: image) else {
             throw URLError(.badURL)
         }
 
