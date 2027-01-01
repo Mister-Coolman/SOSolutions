@@ -408,7 +408,10 @@ struct ChatViewTest: View {
             .frame(maxHeight: .infinity)
             .layoutPriority(1)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: messages.last) { _, _ in
+            .onChange(of: messages.count) { _, _ in
+                scrollToBottom(proxy)
+            }
+            .onChange(of: messages.last?.text) { _, _ in
                 scrollToBottom(proxy)
             }
             .onChange(of: currentTranscript) { _, _ in
