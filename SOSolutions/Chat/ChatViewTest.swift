@@ -405,6 +405,7 @@ struct ChatViewTest: View {
                 .padding(.horizontal)
                 .padding(.vertical, isKeyboardVisible ? 8 : 16)
             }
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .frame(maxHeight: .infinity)
             .layoutPriority(1)
             .scrollDismissesKeyboard(.interactively)
