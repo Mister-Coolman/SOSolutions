@@ -689,6 +689,7 @@ struct ChatViewTest: View {
             }
             .scrollIndicators(.visible)
             .frame(maxHeight: listMaxHeight)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(isKeyboardVisible ? 8 : 12)
         .frame(maxHeight: maxHeight)
