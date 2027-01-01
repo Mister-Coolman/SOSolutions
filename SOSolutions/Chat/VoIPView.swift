@@ -703,13 +703,25 @@ final class TwilioVoiceManager: NSObject, ObservableObject, CallDelegate, Notifi
                     if self.calleeCallSid == nil, let calleeSid {
                         self.calleeCallSid = calleeSid
                     }
+                    // Clear paused state on reconnect; the server sends `captions-status: paused`
+                    // right after `registered` if captions are still paused.
+                    let wasCaptionsPaused = self.captionsPaused
+                    self.captionsPaused = false
                     // On a reconnect, pick up an answer we missed while the socket was down.
                     if calleeJoined && !self.dispatcherConnected {
                         self.dispatcherConnected = true
-                        if !self.captionsPaused && !self.isEnding {
+                        if !self.isEnding {
                             self.updateStatus("Connected to dispatcher", color: .green)
                         }
-                    } else if !self.isConnected {
+                    } else if wasCaptionsPaused, !self.isEnding {
+                        if self.dispatcherConnected {
+                            self.updateStatus("Connected to dispatcher", color: .green)
+                        } else if self.isConnected {
+                            self.updateStatus("Calling…", color: .orange)
+                        } else {
+                            self.updateStatus("Connecting…", color: .orange)
+                        }
+                    } else if !self.isConnected, !self.isEnding {
                         // Don't overwrite a live call's status when the socket merely reconnects.
                         self.updateStatus("Connecting…", color: .orange)
                     }
