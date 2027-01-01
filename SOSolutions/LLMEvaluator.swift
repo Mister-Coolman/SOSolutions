@@ -41,11 +41,11 @@ enum SimplificationSafetyCheck {
     private static let answerStartRegex = makeRegex(
         #"^\s*(?:yes\b|no\b|i am\b|i['’]m\b|i have\b|i['’]ve\b|my name is\b|my address is\b|the patient is\b|okay,?\s+i will\b|i will\b|understood\b)"#
     )
-    // Digit tokens including decimals, comma-grouped numbers, ordinals (4th, 3rd),
-    // and single-letter unit identifiers (11C, 2B), while excluding multi-letter units (500mg -> 500).
-    private static let numberRegex = makeRegex(
-        #"(?<!\d)\d+(?:[.,]\d+)*(?:(?:st|nd|rd|th)(?![A-Za-z])|[A-Za-z](?![A-Za-z]))?"#
+    // Digit tokens with optional ordinal/single-letter unit ID (4th, 11C) and optional measurement/dose/time unit (500 mg, 10 minutes, 3 full seconds, 35 feet).
+    private static let numberWithUnitRegex = makeRegex(
+        #"(?<!\d)(\d+(?:[.,]\d+)*(?:(?:st|nd|rd|th)(?![A-Za-z])|[A-Za-z](?![A-Za-z]))?)(?:\s*[-]?\s*(?:(?:full|whole|more|extra|solid)\s+)?(milligrams?|mg|micrograms?|mcg|grams?|g|kilograms?|kg|milliliters?|ml|liters?|ounces?|oz|pounds?|lbs?|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?|inches?|in\.|feet|foot|ft|yards?|yds?|miles?|mi|centimeters?|cm|meters?|degrees?|deg|°[fc])(?![A-Za-z]))?"#
     )
+    private static let spokenNineOneOneRegex = makeRegex(#"\bnine\s+one\s+one\b"#)
     // Leading ASR fillers stripped before checking whether original already started with a first-person phrase.
     private static let leadingFillerRegex = makeRegex(
         #"^(?:(?:uh|um|okay|ok|alright|all right|yeah|well|wait|hold on|sorry|ma'am|sir)[,\s]+)+"#
@@ -63,10 +63,42 @@ enum SimplificationSafetyCheck {
     private static let simplifiedNegationRegex = makeRegex(
         #"\b(?:not|never|no|none|nothing|nobody|nowhere|neither|nor|cannot|without|avoid|\w+n['’]t)\b|\b(?:stay|keep)\s+away\b"#
     )
+    // High-risk conditional/cessation markers ("unless", "stopped").
+    private static let unlessRegex = makeRegex(#"\bunless\b"#)
+    private static let stoppedPastRegex = makeRegex(#"\bstopped\b"#)
+    private static let stopWordRegex = makeRegex(#"\bstop(?:ped|s|ping)?\b"#)
+    private static let questionMarkRunRegex = makeRegex(#"\?+"#)
+    private static let sentenceSplitRegex = makeRegex(#"[.;!?]+"#)
     // Direct interrogative patterns for unpunctuated ASR transcripts (no '?' and no terminal '.'/'!').
     private static let unpunctuatedQuestionRegex = makeRegex(
         #"\b(?:(?:what|where|when|who|whom|whose|which|why|how)(?:['’]s|\s+(?:is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\b)|how\s+(?:old|many|much|long|far|often)\s+(?:is|are|was|were|do|does|did|have|has)\b|(?:what|which)\s+(?:\w+\s+){1,3}(?:is|are|was|were|do|does|did)\s+(?:you|he|she|it|they|we|the|this|that)\b|(?:is|are|was|were|do|does|did|can|could|will|would|has|had)\s+(?:he|she|it|they|you|we|there|anyone|someone|anybody|somebody)\b|(?:is|are|was|were|has)\s+(?:the|this|that|your|his|her|their)\b|have\s+(?:you|they|we)\b)"#
     )
+
+    private static let canonicalUnits: [String: String] = [
+        "mg": "mg", "milligram": "mg", "milligrams": "mg",
+        "mcg": "mcg", "microgram": "mcg", "micrograms": "mcg",
+        "g": "g", "gram": "g", "grams": "g",
+        "kg": "kg", "kilogram": "kg", "kilograms": "kg",
+        "ml": "ml", "milliliter": "ml", "milliliters": "ml",
+        "liter": "l", "liters": "l",
+        "oz": "oz", "ounce": "oz", "ounces": "oz",
+        "lb": "lb", "lbs": "lb", "pound": "lb", "pounds": "lb",
+        "sec": "sec", "secs": "sec", "second": "sec", "seconds": "sec",
+        "min": "min", "mins": "min", "minute": "min", "minutes": "min",
+        "hr": "hr", "hrs": "hr", "hour": "hr", "hours": "hr",
+        "day": "day", "days": "day",
+        "wk": "wk", "wks": "wk", "week": "wk", "weeks": "wk",
+        "mo": "mo", "mos": "mo", "month": "mo", "months": "mo",
+        "yr": "yr", "yrs": "yr", "year": "yr", "years": "yr",
+        "inch": "in", "inches": "in", "in.": "in",
+        "ft": "ft", "foot": "ft", "feet": "ft",
+        "yd": "yd", "yds": "yd", "yard": "yd", "yards": "yd",
+        "mi": "mi", "mile": "mi", "miles": "mi",
+        "cm": "cm", "centimeter": "cm", "centimeters": "cm",
+        "meter": "m", "meters": "m",
+        "deg": "deg", "degree": "deg", "degrees": "deg",
+        "°f": "°f", "°c": "°c",
+    ]
 
     private static func makeRegex(_ pattern: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
@@ -84,9 +116,50 @@ enum SimplificationSafetyCheck {
         return regex.firstMatch(in: text, options: [], range: range) != nil
     }
 
+    private static func splitFirst(_ regex: NSRegularExpression, in text: String) -> (String, String)? {
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              let swiftRange = Range(match.range, in: text) else {
+            return nil
+        }
+        return (String(text[..<swiftRange.lowerBound]), String(text[swiftRange.upperBound...]))
+    }
+
+    private static func splitClauses(in text: String) -> [String] {
+        let range = NSRange(text.startIndex..., in: text)
+        let sepMatches = sentenceSplitRegex.matches(in: text, options: [], range: range)
+        var clauses: [String] = []
+        var cursor = text.startIndex
+        for m in sepMatches {
+            if let r = Range(m.range, in: text) {
+                let part = text[cursor..<r.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !part.isEmpty { clauses.append(part) }
+                cursor = r.upperBound
+            }
+        }
+        let tail = text[cursor...].trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty { clauses.append(tail) }
+        return clauses
+    }
+
     static func extractNumbers(from text: String) -> [String] {
-        matches(numberRegex, in: text).map {
-            $0.lowercased().replacingOccurrences(of: ",", with: "")
+        let normalized = spokenNineOneOneRegex.stringByReplacingMatches(
+            in: text,
+            options: [],
+            range: NSRange(text.startIndex..., in: text),
+            withTemplate: "911"
+        )
+        let range = NSRange(normalized.startIndex..., in: normalized)
+        return numberWithUnitRegex.matches(in: normalized, options: [], range: range).compactMap { match in
+            guard let numRange = Range(match.range(at: 1), in: normalized) else { return nil }
+            let num = String(normalized[numRange]).lowercased().replacingOccurrences(of: ",", with: "")
+            if match.range(at: 2).location != NSNotFound,
+               let unitRange = Range(match.range(at: 2), in: normalized) {
+                let rawUnit = String(normalized[unitRange]).lowercased()
+                let unit = canonicalUnits[rawUnit] ?? rawUnit
+                return "\(num):\(unit)"
+            }
+            return num
         }
     }
 
@@ -101,6 +174,21 @@ enum SimplificationSafetyCheck {
         return hasMatch(unpunctuatedQuestionRegex, in: trimmed)
     }
 
+    static func questionCount(in text: String) -> Int {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let markCount = matches(questionMarkRunRegex, in: trimmed).count
+        if markCount > 0 {
+            if let lastQ = trimmed.lastIndex(of: "?") {
+                let tail = String(trimmed[trimmed.index(after: lastQ)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tail.isEmpty && !tail.hasSuffix(".") && !tail.hasSuffix("!") && hasMatch(unpunctuatedQuestionRegex, in: tail) {
+                    return markCount + 1
+                }
+            }
+            return markCount
+        }
+        return isQuestion(trimmed) ? 1 : 0
+    }
+
     static func originalNegationCount(in text: String) -> Int {
         let range = NSRange(text.startIndex..., in: text)
         let cleaned = leadingNoFillerRegex.stringByReplacingMatches(
@@ -111,6 +199,10 @@ enum SimplificationSafetyCheck {
 
     static func simplifiedNegationCount(in text: String) -> Int {
         matches(simplifiedNegationRegex, in: text).count
+    }
+
+    private static func stripUnit(_ token: String) -> String {
+        token.split(separator: ":", maxSplits: 1).first.map(String.init) ?? token
     }
 
     static func validate(original: String, simplified: String) -> SimplificationSafetyResult {
@@ -132,9 +224,13 @@ enum SimplificationSafetyCheck {
             reasons.append("preamble_leak")
         }
 
-        let origIsQuestion = isQuestion(orig)
-        if origIsQuestion && !simp.contains("?") {
-            reasons.append("lost_question_intent")
+        let origQuestionCount = questionCount(in: orig)
+        let origIsQuestion = origQuestionCount > 0
+        if origIsQuestion {
+            let simpQuestionCount = matches(questionMarkRunRegex, in: simp).count
+            if simpQuestionCount < origQuestionCount {
+                reasons.append("lost_question_intent")
+            }
         }
 
         let origWithoutFillers = leadingFillerRegex.stringByReplacingMatches(
@@ -147,21 +243,91 @@ enum SimplificationSafetyCheck {
             reasons.append(origIsQuestion ? "answered_question" : "replied_to_instruction")
         }
 
+        // High-risk "unless" and "stopped" conditions.
+        if let (origMain, origCond) = splitFirst(unlessRegex, in: orig) {
+            if let (simpMain, simpCond) = splitFirst(unlessRegex, in: simp) {
+                if simplifiedNegationCount(in: simpMain) < originalNegationCount(in: origMain) {
+                    reasons.append("changed_condition")
+                } else {
+                    let origCondHasStop = hasMatch(stopWordRegex, in: origCond)
+                    let simpCondHasStop = hasMatch(stopWordRegex, in: simpCond)
+                    let origCondNeg = originalNegationCount(in: origCond)
+                    let simpCondNeg = simplifiedNegationCount(in: simpCond)
+                    if origCondHasStop {
+                        let keptStop = simpCondHasStop && simpCondNeg == origCondNeg
+                        let negatedInstead = !simpCondHasStop && simpCondNeg > origCondNeg
+                        if !keptStop && !negatedInstead {
+                            reasons.append("changed_condition")
+                        }
+                    } else if simpCondHasStop || simpCondNeg != origCondNeg {
+                        reasons.append("changed_condition")
+                    }
+                }
+            } else {
+                reasons.append("changed_condition")
+            }
+        } else if hasMatch(stoppedPastRegex, in: orig) {
+            let keptStop = hasMatch(stopWordRegex, in: simp)
+            let addedNegation = simplifiedNegationCount(in: simp) > originalNegationCount(in: orig)
+            if !keptStop && !addedNegation {
+                reasons.append("changed_condition")
+            }
+        }
+
+        // Negation count and clause-level placement check.
         let requiredNegations = originalNegationCount(in: orig)
         if requiredNegations > 0 {
             let keptNegations = simplifiedNegationCount(in: simp)
             if keptNegations < requiredNegations {
                 reasons.append("dropped_negation")
+            } else {
+                let origClauses = splitClauses(in: orig)
+                let simpClauses = splitClauses(in: simp)
+                if origClauses.count > 1 && origClauses.count == simpClauses.count {
+                    for (oc, sc) in zip(origClauses, simpClauses) {
+                        let req = originalNegationCount(in: oc)
+                        if req > 0 && simplifiedNegationCount(in: sc) < req {
+                            reasons.append("moved_negation")
+                            break
+                        }
+                    }
+                } else if let origComma = orig.firstIndex(of: ","),
+                          let simpComma = simp.firstIndex(of: ",") {
+                    let oBefore = originalNegationCount(in: String(orig[..<origComma]))
+                    let oAfter = originalNegationCount(in: String(orig[orig.index(after: origComma)...]))
+                    let sBefore = simplifiedNegationCount(in: String(simp[..<simpComma]))
+                    let sAfter = simplifiedNegationCount(in: String(simp[simp.index(after: simpComma)...]))
+                    if (oBefore > 0 && oAfter == 0 && sBefore == 0 && sAfter > 0)
+                        || (oAfter > 0 && oBefore == 0 && sAfter == 0 && sBefore > 0) {
+                        reasons.append("moved_negation")
+                    }
+                }
             }
         }
 
+        // Numbers with units: exact sequence match (preserves order, units, and blocks added numbers).
         let originalNumbers = extractNumbers(from: orig)
-        if !originalNumbers.isEmpty {
-            let simplifiedNumberSet = Set(extractNumbers(from: simp))
-            var seenMissing = Set<String>()
-            for num in originalNumbers where !simplifiedNumberSet.contains(num) {
-                if seenMissing.insert(num).inserted {
-                    reasons.append("dropped_number:\(num)")
+        let simplifiedNumbers = extractNumbers(from: simp)
+        if originalNumbers != simplifiedNumbers {
+            let origBare = originalNumbers.map(stripUnit)
+            let simpBare = simplifiedNumbers.map(stripUnit)
+            if origBare == simpBare {
+                reasons.append("changed_number_unit")
+            } else if originalNumbers.sorted() == simplifiedNumbers.sorted() {
+                reasons.append("reordered_numbers")
+            } else if simplifiedNumbers.count > originalNumbers.count
+                        && originalNumbers.allSatisfy({ simplifiedNumbers.contains($0) }) {
+                reasons.append("added_number")
+            } else {
+                let simplifiedSet = Set(simplifiedNumbers)
+                var seenMissing = Set<String>()
+                for num in originalNumbers where !simplifiedSet.contains(num) {
+                    if seenMissing.insert(num).inserted {
+                        reasons.append("dropped_number:\(num)")
+                    }
+                }
+                if seenMissing.isEmpty {
+                    reasons.append("number_mismatch")
                 }
             }
         }
@@ -184,6 +350,8 @@ class LLMEvaluator {
     var output = ""
     /// Distinct failure marker from the most recent `generate()` call (`nil` on success).
     var lastError: String?
+    /// True when the most recent `generate()` output was rejected by `SimplificationSafetyCheck`.
+    var blockedBySafetyCheck = false
     var modelInfo = ""
     /// Fine-tuned multi-task Qwen 3 1.7B (4-bit MLX, ~924 MB) trained for 911 simplification
     /// and Medical History autofill classification, with thinking disabled via `enable_thinking: false`.
@@ -330,6 +498,7 @@ class LLMEvaluator {
 
         self.output = ""
         self.lastError = nil
+        self.blockedBySafetyCheck = false
         print("LLM: generate() started")
 
         let systemPrompt: String = """
@@ -370,6 +539,7 @@ class LLMEvaluator {
                 let reasons = safety.reasons.joined(separator: ", ")
                 print("LLM: safety check blocked output — \(reasons)")
                 self.output = ""
+                self.blockedBySafetyCheck = true
                 self.lastError = "Safety check failed: \(reasons)"
             } else {
                 self.output = finalOutput
