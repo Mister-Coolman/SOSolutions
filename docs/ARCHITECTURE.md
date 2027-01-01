@@ -168,11 +168,13 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   `secondarySystemBackground` is the same grey as the `systemGroupedBackground` screen; use
   `secondarySystemGroupedBackground` for cards and dispatcher bubbles on it.
 - **Very large text on the call screen.** The header switches to a stacked layout when
-  `dynamicTypeSize.isAccessibilitySize` and is capped at `.accessibility2`; `suggestionsView`
-  shows all three photo descriptions together in a height-capped `ScrollView` (capped at
-  `.accessibility2`, tightening further when the keyboard is open). Anything placed outside
-  the message list's `ScrollView` must have a height cap, or it can push hang-up and the
-  message box off screen.
+  `dynamicTypeSize.isAccessibilitySize` and is capped at `.accessibility2` (and collapses to a
+  single `.xxxLarge` row while the keyboard is open); `locationBar` shrinks to one line while the
+  keyboard is open and restores its full status + buttons on dismiss; `suggestionsView` (all three
+  photo descriptions in a height-capped `ScrollView`) and `profileAutofillBar` cap both Dynamic Type
+  and total card height relative to the available height above the keyboard so they cannot cover
+  `messageList`. Anything placed outside the message list's `ScrollView` must have a height cap, or
+  it can push hang-up, the newest message, or the composer off screen.
 - **One on-device model for the app.** `LLMEvaluator.shared` is preloaded on app launch in
   `rootView` (before the first call) and shared by every call screen;
   concurrent `load()` calls share one in-flight load. `modelConfiguration` uses
