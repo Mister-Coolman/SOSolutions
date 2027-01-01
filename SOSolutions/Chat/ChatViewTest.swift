@@ -441,11 +441,6 @@ struct ChatViewTest: View {
             .onChange(of: keyboardShownTick) { _, _ in
                 scrollToBottom(proxy)
             }
-            .onChange(of: composerHeight) { _, _ in
-                if isKeyboardVisible {
-                    scrollToBottom(proxy)
-                }
-            }
             .onChange(of: typeSize) { _, _ in
                 scrollToBottom(proxy)
             }
