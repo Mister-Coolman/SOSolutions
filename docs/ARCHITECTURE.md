@@ -168,9 +168,11 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
   `secondarySystemBackground` is the same grey as the `systemGroupedBackground` screen; use
   `secondarySystemGroupedBackground` for cards and dispatcher bubbles on it.
 - **Very large text on the call screen.** The header switches to a stacked layout when
-  `dynamicTypeSize.isAccessibilitySize` and is capped at `.accessibility2`; the photo
-  suggestion is a scroll view capped at 140 pt. Anything placed outside the message list's
-  `ScrollView` must have a height cap, or it can push hang-up and the message box off screen.
+  `dynamicTypeSize.isAccessibilitySize` and is capped at `.accessibility2`; `suggestionsView`
+  shows all three photo descriptions together in a height-capped `ScrollView` (capped at
+  `.accessibility2`, tightening further when the keyboard is open). Anything placed outside
+  the message list's `ScrollView` must have a height cap, or it can push hang-up and the
+  message box off screen.
 - **One on-device model for the app.** `LLMEvaluator.shared` is preloaded on app launch in
   `rootView` (before the first call) and shared by every call screen;
   concurrent `load()` calls share one in-flight load. `modelConfiguration` uses
@@ -211,5 +213,7 @@ Failed before answer ─► callFailed ─► "Try again" ─► rootView keeps 
 - **Contact picker + "Custom" chip:** switching to Custom clears the number field, so a
   contact picked from another chip, or the custom number of the call just left, goes through
   `pendingCustomNumber` (`mainView`).
-- **Photo model:** `FireworksService.modelName` is the source of truth; keep the README's tech
-  table in step when it changes.
+- **Photo model & prompt:** owned by `SOSolutions-Server` (`server.js`, `FIREWORKS_PHOTO_MODEL`
+  and `FIREWORKS_PHOTO_PROMPT`), which also applies the `"AI photo description:"` disclaimer
+  server-side; the app sends only the base64 image. Keep the README's tech table in step when
+  the server model changes.
