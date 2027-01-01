@@ -804,6 +804,9 @@ struct ChatViewTest: View {
         if message.simpleText == Self.simplifyFailedText {
             return spoken("Dispatcher: \(message.text)", "Couldn't simplify.")
         }
+        if message.simpleText == Self.simplifyBlockedText {
+            return spoken("Dispatcher: \(message.text)", "Showing original wording.")
+        }
         let shown = shownWords(for: message)
         return spoken("Dispatcher: \(shown)", shown != message.text ? "Simplified." : nil)
     }
@@ -820,7 +823,7 @@ struct ChatViewTest: View {
     // The words a bubble stands for: the simplified version when it's shown and
     // ready, otherwise the original (never the "Simplifying…" / failure status).
     private func shownWords(for message: Message) -> String {
-        let status = [Self.simplifyingText, Self.simplifyFailedText]
+        let status = [Self.simplifyingText, Self.simplifyFailedText, Self.simplifyBlockedText]
         if let simple = message.simpleText, message.showSimple, !simple.isEmpty, !status.contains(simple) {
             return simple
         }
@@ -832,6 +835,7 @@ struct ChatViewTest: View {
             return message.sendFailed && !voiceManager.callEnded ? "Sends it again" : ""
         }
         if message.simpleText == Self.simplifyFailedText { return "Tries to simplify again" }
+        if message.simpleText == Self.simplifyBlockedText { return "" }
         return message.showSimple ? "Shows the original" : "Simplifies the wording"
     }
 
@@ -892,6 +896,9 @@ struct ChatViewTest: View {
         }
         if message.simpleText == Self.simplifyFailedText {
             return Self.simplifyFailedText
+        }
+        if message.simpleText == Self.simplifyBlockedText {
+            return Self.simplifyBlockedText
         }
         return message.showSimple ? "Tap to show original" : "Tap to simplify"
     }
@@ -1332,10 +1339,15 @@ struct ChatViewTest: View {
         isLoading = false
     }
 
-    private static let simplifyFailedText = "Unable to simplify (tap to retry)"
+    private static let simplifyFailedText = "Unable to simplify — tap to retry"
+    private static let simplifyBlockedText = "Showing original wording"
     private static let simplifyingText = "Simplifying…"
 
     private func handleMessageTap(_ message: Binding<Message>) {
+        if message.wrappedValue.simpleText == Self.simplifyBlockedText {
+            return
+        }
+
         let failed = message.wrappedValue.simpleText == Self.simplifyFailedText
 
         if message.wrappedValue.showSimple && !failed {
@@ -1365,9 +1377,9 @@ struct ChatViewTest: View {
 
         print("LLM: tap registered — requesting simplification")
         Task { @MainActor in
+            defer { simplifyingMessageID = nil }
             await llm.generate(prompt: originalText, type: 0)
             let output = llm.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            simplifyingMessageID = nil
 
             // Look the message up again: the list may have changed while waiting.
             guard let i = messages.firstIndex(where: { $0.id == messageID }) else { return }
@@ -1377,13 +1389,24 @@ struct ChatViewTest: View {
                 messages[i].showSimple = false
                 return
             }
-            if llm.lastError != nil || output.isEmpty {
+            if llm.blockedBySafetyCheck {
+                print("LLM: simplification blocked by safety check (\(llm.lastError ?? "unsafe"))")
+                messages[i].simpleText = Self.simplifyBlockedText
+                messages[i].showSimple = false
+            } else if llm.lastError != nil || output.isEmpty {
                 print("LLM: simplification failed (\(llm.lastError ?? "empty output"))")
                 messages[i].simpleText = Self.simplifyFailedText
                 messages[i].showSimple = false
             } else {
-                messages[i].simpleText = output
-                messages[i].showSimple = true
+                let safety = SimplificationSafetyCheck.validate(original: originalText, simplified: output)
+                if !safety.isSafe {
+                    print("LLM: simplification blocked by safety check (\(safety.reasons.joined(separator: ", ")))")
+                    messages[i].simpleText = Self.simplifyBlockedText
+                    messages[i].showSimple = false
+                } else {
+                    messages[i].simpleText = output
+                    messages[i].showSimple = true
+                }
             }
         }
     }
